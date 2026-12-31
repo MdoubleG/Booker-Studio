@@ -241,6 +241,7 @@ export interface SegmentResult {
   varianceDelta?: number;
   turnWrestlerIds?: string[];
   isCashIn?: boolean;
+  isMainEvent?: boolean;
 }
 
 export type ShowTier = 'tv' | 'ppv';

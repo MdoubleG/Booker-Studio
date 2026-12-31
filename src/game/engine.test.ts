@@ -910,3 +910,459 @@ test('TV network deals, arena sponsor objectives, alignment turns, and MITB cash
   );
 });
 
+test('starter RAW inbox options execute effects and all inbox cash mutations log to ledger with balance guards', () => {
+  const base = createInitialState('wwe_raw');
+
+  // 1. free_shirt (-$5k, +5,000 fans, ledger recorded)
+  const afterShirt = resolveInboxDecision(base, 'm_funny_pyro', 'free_shirt');
+  assert.equal(afterShirt.balance, base.balance - 5000);
+  assert.equal(afterShirt.fanBase, base.fanBase + 5000);
+  assert.equal(afterShirt.ledger.length, base.ledger.length + 1);
+  assert.equal(afterShirt.ledger[0].expense, 5000);
+  assert.equal(afterShirt.ledger[0].balanceAfter, afterShirt.balance);
+
+  // 2. ignore_fans (zero cost, specific resolution note)
+  const afterIgnore = resolveInboxDecision(base, 'm_funny_pyro', 'ignore_fans');
+  assert.equal(afterIgnore.balance, base.balance);
+  assert.equal(afterIgnore.ledger.length, base.ledger.length);
+  assert.notEqual(afterIgnore.inbox.find((m) => m.id === 'm_funny_pyro')?.resolutionNote, 'Decision recorded.');
+
+  // 3. upgrade_catering (-$12k, +8 morale across entire roster, ledger recorded)
+  const lowMoraleBase = {
+    ...base,
+    roster: base.roster.map((w) => ({ ...w, morale: 70 })),
+  };
+  const afterCatering = resolveInboxDecision(lowMoraleBase, 'm_funny_catering', 'upgrade_catering');
+  assert.equal(afterCatering.balance, lowMoraleBase.balance - 12000);
+  assert.ok(afterCatering.roster.every((w) => w.morale === 78));
+  assert.equal(afterCatering.ledger.length, lowMoraleBase.ledger.length + 1);
+  assert.equal(afterCatering.ledger[0].expense, 12000);
+
+  // 4. tough_love (zero cost, -4 morale across entire roster)
+  const afterTough = resolveInboxDecision(lowMoraleBase, 'm_funny_catering', 'tough_love');
+  assert.equal(afterTough.balance, lowMoraleBase.balance);
+  assert.ok(afterTough.roster.every((w) => w.morale === 66));
+
+  // 5. promo_blitz records ledger entry
+  const afterBlitz = resolveInboxDecision(base, 'm_raw_net', 'promo_blitz');
+  assert.equal(afterBlitz.balance, base.balance - 60000);
+  assert.equal(afterBlitz.ledger.length, base.ledger.length + 1);
+  assert.equal(afterBlitz.ledger[0].expense, 60000);
+
+  // 6. bonus_pay, faction_summit, grassroots record ledger & guard insufficient funds
+  const syntheticInbox = [
+    {
+      id: 'm_bonus', week: 1, sender: 'Star', role: 'Talent', subject: 'Bonus',
+      body: '', category: 'talent' as const, read: false, resolved: false, relatedWrestlerId: 'raw_gunther',
+    },
+    {
+      id: 'm_summit', week: 1, sender: 'Agent', role: 'Faction', subject: 'Summit',
+      body: '', category: 'talent' as const, read: false, resolved: false, relatedWrestlerId: 'raw_finn',
+    },
+    {
+      id: 'm_grass', week: 1, sender: 'PR', role: 'Finance', subject: 'Event',
+      body: '', category: 'finance' as const, read: false, resolved: false,
+    },
+  ];
+  const rich = { ...base, inbox: [...syntheticInbox, ...base.inbox] };
+  const s1 = resolveInboxDecision(rich, 'm_bonus', 'bonus_pay');
+  assert.equal(s1.balance, rich.balance - 25000);
+  assert.equal(s1.ledger.length, rich.ledger.length + 1);
+
+  const s2 = resolveInboxDecision(s1, 'm_summit', 'faction_summit');
+  assert.equal(s2.balance, s1.balance - 10000);
+  assert.equal(s2.ledger.length, s1.ledger.length + 1);
+
+  const s3 = resolveInboxDecision(s2, 'm_grass', 'grassroots');
+  assert.equal(s3.balance, s2.balance - 25000);
+  assert.equal(s3.ledger.length, s2.ledger.length + 1);
+
+  // Insufficient funds guard skips balance deduction & morale/chem gain
+  const broke = { ...rich, balance: 1000 };
+  const brokeSummit = resolveInboxDecision(broke, 'm_summit', 'faction_summit');
+  assert.equal(brokeSummit.balance, 1000);
+  assert.equal(brokeSummit.ledger.length, broke.ledger.length);
+  assert.match(brokeSummit.inbox.find((m) => m.id === 'm_summit')?.resolutionNote ?? '', /insufficient/i);
+
+  const brokeGrass = resolveInboxDecision(broke, 'm_grass', 'grassroots');
+  assert.equal(brokeGrass.balance, 1000);
+  assert.match(brokeGrass.inbox.find((m) => m.id === 'm_grass')?.resolutionNote ?? '', /insufficient/i);
+
+  const brokeShirt = resolveInboxDecision(broke, 'm_funny_pyro', 'free_shirt');
+  assert.equal(brokeShirt.balance, 1000);
+  assert.equal(brokeShirt.fanBase, broke.fanBase);
+});
+
+test('releaseWrestler cleans up storylines, factions, and briefcases without dangling references', () => {
+  const raw = createInitialState('wwe_raw');
+  // raw_drew holds Men's MITB briefcase AND is in s_punk_drew (2-person storyline)
+  assert.equal(raw.briefcases?.find((b) => b.holderId === 'raw_drew')?.id, 'mitb_raw_men');
+  const resDrew = releaseWrestler(raw, 'raw_drew');
+  assert.equal(resDrew.ok, true);
+  assert.equal(
+    resDrew.state.briefcases?.some((b) => b.holderId === 'raw_drew'),
+    false,
+    'Released wrestler must vacate held briefcase'
+  );
+  const punkStory = resDrew.state.storylines.find((s) => s.id === 's_punk_drew')!;
+  assert.equal(punkStory.participantIds.includes('raw_drew'), false);
+  assert.equal(punkStory.active, false, '2-person storyline should deactivate when one wrestler is released');
+
+  // Releasing a faction leader (raw_dom or non-champ leader): use raw_dom in Judgment Day and test a 2-person team
+  const sd = createInitialState('wwe_sd');
+  // raw_finn holds a tag title so cannot be released; test 2-person faction in RAW (Imperium: gunther/kaiser — gunther is champ, kaiser is not)
+  const resKaiser = releaseWrestler(resDrew.state, 'raw_kaiser');
+  assert.equal(resKaiser.ok, true);
+  const imperium = resKaiser.state.factions?.find((f) => f.id === 'fac_imperium')!;
+  assert.equal(imperium.memberIds.includes('raw_kaiser'), false);
+  assert.equal(imperium.active, false, '2-person faction should deactivate when a member is released');
+
+  // Releasing a non-champion leader reassigns leaderId
+  const customLeaderState = {
+    ...sd,
+    factions: (sd.factions ?? []).map((f) =>
+      f.id === 'fac_new_bloodline' ? { ...f, leaderId: 'sd_solo' } : f
+    ),
+  };
+  const resSolo = releaseWrestler(customLeaderState, 'sd_solo');
+  assert.equal(resSolo.ok, true);
+  const bloodline = resSolo.state.factions?.find((f) => f.id === 'fac_new_bloodline')!;
+  assert.equal(bloodline.memberIds.includes('sd_solo'), false);
+  assert.notEqual(bloodline.leaderId, 'sd_solo');
+  assert.ok(bloodline.leaderId && bloodline.memberIds.includes(bloodline.leaderId));
+  assert.equal(bloodline.active, true, '3-person faction should stay active with 2 remaining members');
+});
+
+test('card validation rejects duplicate wrestlers booked in the same match segment', () => {
+  const state = createInitialState('wwe_raw');
+  const punk = state.roster.find((w) => w.id === 'raw_punk')!;
+  const dupCard: BookedSegment[] = [
+    {
+      id: 'dup_1',
+      type: 'match',
+      title: 'Clone Match',
+      participantIds: [punk.id, punk.id],
+      matchType: 'singles',
+      championshipId: null,
+      storylineId: null,
+      winnerIds: [punk.id],
+      finish: 'clean_pin',
+      roadAgentFocus: 'balanced',
+      plannedMinutes: 14,
+      isMainEvent: true,
+    },
+  ];
+  const issues = validateCard(dupCard, state);
+  assert.ok(
+    issues.some((i) => i.level === 'error' && i.segmentId === 'dup_1' && /duplicate/i.test(i.message)),
+    `Expected duplicate participant error, got: ${JSON.stringify(issues)}`
+  );
+});
+
+test('calculateShowMetrics weights explicit isMainEvent segment regardless of array order', () => {
+  const state = createInitialState('wwe_raw');
+  const show = getCurrentShow(state);
+  const makeSeg = (id: string, rating: number, isMainEvent?: boolean): SegmentResult => ({
+    segmentId: id,
+    title: id,
+    type: 'match',
+    matchType: 'singles',
+    participantIds: ['raw_punk', 'raw_drew'],
+    winnerIds: ['raw_punk'],
+    championshipId: null,
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 15,
+    actualMinutes: 15,
+    rating,
+    crowdHeatEnd: 80,
+    heatCurve: [60, 70, 80],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent,
+  });
+
+  // Main event (5.0★) is NOT last (e.g., followed by a short 1.0★ angle/post-show cash-in or cooldown)
+  const withExplicitMainFirst = [
+    makeSeg('opener', 3.0, false),
+    makeSeg('explicit_main', 5.0, true),
+    makeSeg('post_seg', 1.0, false),
+  ];
+  const metricsExplicit = calculateShowMetrics(show, withExplicitMainFirst, state);
+
+  // Without explicit isMainEvent, last segment (1.0★) gets 2.2 weight and drags overall way down
+  const withoutExplicitFlag = [
+    makeSeg('opener', 3.0),
+    makeSeg('middle', 5.0),
+    makeSeg('post_seg', 1.0),
+  ];
+  const metricsFallback = calculateShowMetrics(show, withoutExplicitFlag, state);
+
+  // Expected explicit: (3.0*1.2 + 5.0*2.2 + 1.0*1.0) / 4.4 = 15.6 / 4.4 ≈ 3.55 -> 3.5★
+  // Expected fallback: (3.0*1.2 + 5.0*1.0 + 1.0*2.2) / 4.4 = 10.8 / 4.4 ≈ 2.45 -> 2.5★
+  assert.equal(metricsExplicit.overallRating, 3.5);
+  assert.equal(metricsFallback.overallRating, 2.5);
+});
+
+test('merchFactor scales show merchRevenue and flows accurately into the financial ledger', () => {
+  const baseState = createInitialState('wwe_raw');
+  const show = getCurrentShow(baseState);
+  const segRes: SegmentResult = {
+    segmentId: 'seg_merch',
+    title: 'Main Event Merch Test',
+    type: 'match',
+    matchType: 'singles',
+    participantIds: ['raw_punk', 'raw_seth'],
+    winnerIds: ['raw_punk'],
+    championshipId: null,
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 15,
+    actualMinutes: 15,
+    rating: 4.0,
+    crowdHeatEnd: 85,
+    heatCurve: [65, 75, 85],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent: true,
+  };
+
+  const highMerchState = {
+    ...baseState,
+    roster: baseState.roster.map((w) =>
+      w.id === 'raw_punk' || w.id === 'raw_seth' ? { ...w, merchFactor: 1.5 } : w
+    ),
+  };
+  const lowMerchState = {
+    ...baseState,
+    roster: baseState.roster.map((w) =>
+      w.id === 'raw_punk' || w.id === 'raw_seth' ? { ...w, merchFactor: 0.6 } : w
+    ),
+  };
+
+  const highMetrics = calculateShowMetrics(show, [segRes], highMerchState);
+  const lowMetrics = calculateShowMetrics(show, [segRes], lowMerchState);
+  assert.ok(
+    highMetrics.financials.merchRevenue > lowMetrics.financials.merchRevenue,
+    `Expected higher merchFactor to increase merchRevenue (${highMetrics.financials.merchRevenue} vs ${lowMetrics.financials.merchRevenue})`
+  );
+
+  // Also ensure 0-100 scale merchFactor (from custom wrestlers) works sensibly without 100x explosion
+  const customScaleState = {
+    ...baseState,
+    roster: baseState.roster.map((w) =>
+      w.id === 'raw_punk' || w.id === 'raw_seth' ? { ...w, merchFactor: 95 } : w
+    ),
+  };
+  const customMetrics = calculateShowMetrics(show, [segRes], customScaleState);
+  assert.ok(
+    customMetrics.financials.merchRevenue > lowMetrics.financials.merchRevenue &&
+      customMetrics.financials.merchRevenue < lowMetrics.financials.merchRevenue * 4,
+    `0-100 merchFactor should scale reasonably, got ${customMetrics.financials.merchRevenue}`
+  );
+
+  // Verify ledger records totalRevenue including merchRevenue and matches balance delta
+  const { nextState, showResult } = applyShowResults(highMerchState, [segRes], () => 0.99);
+  const latestLedger = nextState.ledger[0];
+  assert.equal(latestLedger.revenue, showResult.financials.totalRevenue);
+  assert.equal(
+    latestLedger.revenue,
+    showResult.financials.gateRevenue +
+      showResult.financials.merchRevenue +
+      showResult.financials.broadcastRevenue +
+      (showResult.financials.sponsorRevenue ?? 0)
+  );
+  assert.equal(latestLedger.balanceAfter, nextState.balance);
+  assert.equal(nextState.balance - highMerchState.balance, latestLedger.net);
+});
+
+test('calendar rolls over year after week 52 and applies wrestler aging and progression', () => {
+  const base = createInitialState('wwe_raw');
+  const young = base.roster.find((w) => w.age <= 28)!;
+  const vet = base.roster.find((w) => w.age >= 42)!;
+
+  // Position state at week 52 so completing this show advances into week 53 (new year)
+  const week52State = {
+    ...base,
+    week: 52,
+    year: 2027,
+    calendar: [
+      ...base.calendar,
+      {
+        week: 52,
+        name: 'Season Finale RAW',
+        tier: 'tv' as const,
+        venue: 'MSG',
+        city: 'New York, NY',
+        capacity: 18500,
+        targetMinutes: 90,
+        completed: false,
+      },
+    ],
+  };
+
+  const seg: SegmentResult = {
+    segmentId: 'seg_finale',
+    title: 'Season Finale',
+    type: 'match',
+    matchType: 'singles',
+    participantIds: [young.id, vet.id],
+    winnerIds: [young.id],
+    championshipId: null,
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 15,
+    actualMinutes: 15,
+    rating: 4.0,
+    crowdHeatEnd: 84,
+    heatCurve: [65, 75, 84],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent: true,
+  };
+
+  const { nextState } = applyShowResults(week52State, [seg], () => 0.99);
+  assert.equal(nextState.week, 53);
+  assert.equal(nextState.year, 2028, 'Completing week 52 must roll year over to 2028');
+
+  const youngAfter = nextState.roster.find((w) => w.id === young.id)!;
+  const vetAfter = nextState.roster.find((w) => w.id === vet.id)!;
+  assert.equal(youngAfter.age, young.age + 1, 'Young wrestler should age +1 on year rollover');
+  assert.equal(vetAfter.age, vet.age + 1, 'Veteran wrestler should age +1 on year rollover');
+  assert.ok(
+    youngAfter.attributes.technical >= young.attributes.technical &&
+      youngAfter.attributes.psychology >= young.attributes.psychology,
+    'Young prospect should not regress on year rollover'
+  );
+  assert.ok(
+    vetAfter.attributes.stamina < vet.attributes.stamina,
+    `Veteran (${vet.age}) stamina should decline on year rollover (${vet.attributes.stamina} -> ${vetAfter.attributes.stamina})`
+  );
+  assert.ok(
+    (nextState.industryNews ?? []).some((n) => n.text.includes('2028')),
+    'Year rollover should publish a season headline'
+  );
+
+  // Free agents age too for save consistency
+  assert.equal(nextState.freeAgents[0].age, base.freeAgents[0].age + 1);
+});
+
+test('expired contracts move wrestlers to free agency without duplicates and honor renewals', () => {
+  const base = createInitialState('wwe_raw');
+  const expiring = base.roster.find((w) => w.id === 'raw_drew')!; // holds briefcase + in s_punk_drew
+  const renewed = base.roster.find((w) => w.id === 'raw_sheamus')!;
+
+  // Set both to 1 week remaining, then renew Sheamus before the show
+  const preState = {
+    ...base,
+    roster: base.roster.map((w) =>
+      w.id === expiring.id || w.id === renewed.id
+        ? { ...w, contract: { ...w.contract, weeksRemaining: 1 } }
+        : w
+    ),
+  };
+  const renewRes = negotiateContract(preState, renewed.id, renewed.askingWage, 20);
+  assert.equal(renewRes.ok, true);
+
+  const { nextState } = applyShowResults(renewRes.state, [], () => 0.99);
+
+  // Drew expired -> moved to freeAgents exactly once, removed from roster, refs cleaned
+  assert.equal(nextState.roster.some((w) => w.id === expiring.id), false);
+  const faMatches = nextState.freeAgents.filter((w) => w.id === expiring.id);
+  assert.equal(faMatches.length, 1, 'Expired wrestler must appear in freeAgents exactly once');
+  assert.equal(faMatches[0].contract.weeksRemaining, 0);
+  assert.equal(faMatches[0].contract.exclusive, false);
+  assert.equal(nextState.briefcases?.some((b) => b.holderId === expiring.id), false);
+  assert.equal(
+    nextState.storylines.find((s) => s.id === 's_punk_drew')?.participantIds.includes(expiring.id),
+    false
+  );
+  assert.ok(
+    nextState.inbox.some((m) => m.id === `expired_${preState.week}_${expiring.id}`),
+    'Contract expiry should log an inbox notification'
+  );
+
+  // Renewed Sheamus stayed on roster with 19 weeks remaining
+  const sheamusAfter = nextState.roster.find((w) => w.id === renewed.id);
+  assert.ok(sheamusAfter, 'Renewed wrestler must remain on roster');
+  assert.equal(sheamusAfter.contract.weeksRemaining, 19);
+
+  // Running another show must NOT duplicate Drew in freeAgents
+  const { nextState: week2State } = applyShowResults(nextState, [], () => 0.99);
+  assert.equal(week2State.freeAgents.filter((w) => w.id === expiring.id).length, 1);
+});
+
+test('MITB briefcases expire after expiresWeek and cannot be cashed in once expired', () => {
+  const base = createInitialState('wwe_raw');
+  const titleSeg: SegmentResult = {
+    segmentId: 'seg_world_title',
+    title: 'World Heavyweight Title',
+    type: 'match',
+    matchType: 'singles',
+    participantIds: ['raw_gunther', 'raw_seth'],
+    winnerIds: ['raw_gunther'],
+    championshipId: 'c_raw_world',
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 16,
+    actualMinutes: 16,
+    rating: 4.0,
+    crowdHeatEnd: 85,
+    heatCurve: [65, 75, 85],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent: true,
+  };
+
+  // Before expiry (week 1 <= expiresWeek 40): cash-in is allowed
+  const activeBriefcases = base.briefcases!;
+  assert.ok(canCashInOnSegment(titleSeg, activeBriefcases, base.championships, base.roster, 40));
+
+  // After expiry (week 41 > expiresWeek 40): cash-in must be blocked
+  assert.equal(
+    canCashInOnSegment(titleSeg, activeBriefcases, base.championships, base.roster, 41),
+    null,
+    'Expired briefcase must not be eligible for cash-in'
+  );
+
+  // Applying a show on week 40 advances into week 41 and automatically vacates the expired briefcase
+  const week40State = {
+    ...base,
+    week: 40,
+    calendar: [
+      ...base.calendar,
+      {
+        week: 40,
+        name: 'Deadline RAW',
+        tier: 'tv' as const,
+        venue: 'MSG',
+        city: 'New York, NY',
+        capacity: 18500,
+        targetMinutes: 90,
+        completed: false,
+      },
+    ],
+  };
+  const { nextState, showResult } = applyShowResults(week40State, [titleSeg], () => 0.99);
+  assert.equal(
+    nextState.briefcases?.find((b) => b.id === 'mitb_raw_men')?.holderId,
+    null,
+    'Briefcase must be vacated once nextWeek exceeds expiresWeek'
+  );
+  assert.ok(
+    showResult.newsBullets.some((n) => /expired/i.test(n) && /briefcase/i.test(n)),
+    'Briefcase expiry should emit a news bullet'
+  );
+});

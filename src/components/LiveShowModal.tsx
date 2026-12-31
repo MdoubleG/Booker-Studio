@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -36,8 +36,11 @@ import {
   TacticalCallId,
   Wrestler,
 } from '../game/types';
-import { Arena3DStage } from './Arena3DStage';
 import { ArenaStageCanvas } from './ArenaStageCanvas';
+
+const Arena3DStage = lazy(() =>
+  import('./Arena3DStage').then((m) => ({ default: m.Arena3DStage }))
+);
 import { PromotionEmblem } from './BrandMark';
 import { BroadcastStoryboard } from './BroadcastStoryboard';
 import { Sparkline } from './Sparkline';
@@ -257,6 +260,7 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
       varianceDelta: est.varianceDelta,
       turnWrestlerIds: seg.turnWrestlerIds ? [...seg.turnWrestlerIds] : undefined,
       isCashIn: seg.isCashIn,
+      isMainEvent: seg.isMainEvent,
     };
   };
 
@@ -274,7 +278,13 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
     setCompletedSegments(nextCompleted);
 
     // Check if an unspent Money in the Bank / Gauntlet contract can cash in right now
-    const cashIn = canCashInOnSegment(res, state.briefcases, state.championships, state.roster);
+    const cashIn = canCashInOnSegment(
+      res,
+      state.briefcases,
+      state.championships,
+      state.roster,
+      state.week
+    );
     const alreadyCashedTonight =
       cashIn &&
       nextCompleted.some((done) => done.isCashIn && done.participantIds.includes(cashIn.holder.id));
@@ -542,7 +552,7 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
                   {(finalResult.financials.sponsorRevenue ?? 0) > 0 && (
                     <div className="flex justify-between">
                       <dt className="text-brand-muted">Sponsor Objective</dt>
-                      <dd className="text-brand-accent-text">
+                      <dd className="text-[#22A06B]">
                         +{formatMoney(finalResult.financials.sponsorRevenue ?? 0)}
                       </dd>
                     </div>
@@ -747,26 +757,34 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
             <>
               {/* Live Visual Broadcast Stage */}
               {viewMode === '3d' ? (
-                <Arena3DStage
-                  promotionId={state.promotionId}
-                  segment={currentSeg}
-                  participants={livePreview.participants}
-                  activeBeat={activeBeat}
-                  currentMinute={currentMinute}
-                  plannedTotal={plannedTotal}
-                  liveHeat={liveHeatNow}
-                  isPlaying={isPlaying}
-                  audiblePaused={audiblePromptOpen}
-                  segFinished={segFinishedClock}
-                  managerName={ringsideManager}
-                  isTitleMatch={Boolean(activeTitle)}
-                  sponsorDeal={state.sponsorDeal}
-                  titleName={activeTitle?.name}
-                  manualPyroKey={manualPyroKey}
-                  onFirePyro={handleFirePyro}
-                  onFinisherImpact={() => playFinisherImpact(soundEnabled)}
-                  onSwitchToBroadcast={() => setViewMode('broadcast')}
-                />
+                <Suspense
+                  fallback={
+                    <div className="rounded-lg border border-brand-line bg-brand-canvas min-h-[380px] flex items-center justify-center text-xs text-brand-muted">
+                      Loading 3D arena stage…
+                    </div>
+                  }
+                >
+                  <Arena3DStage
+                    promotionId={state.promotionId}
+                    segment={currentSeg}
+                    participants={livePreview.participants}
+                    activeBeat={activeBeat}
+                    currentMinute={currentMinute}
+                    plannedTotal={plannedTotal}
+                    liveHeat={liveHeatNow}
+                    isPlaying={isPlaying}
+                    audiblePaused={audiblePromptOpen}
+                    segFinished={segFinishedClock}
+                    managerName={ringsideManager}
+                    isTitleMatch={Boolean(activeTitle)}
+                    sponsorDeal={state.sponsorDeal}
+                    titleName={activeTitle?.name}
+                    manualPyroKey={manualPyroKey}
+                    onFirePyro={handleFirePyro}
+                    onFinisherImpact={() => playFinisherImpact(soundEnabled)}
+                    onSwitchToBroadcast={() => setViewMode('broadcast')}
+                  />
+                </Suspense>
               ) : viewMode === 'arena' ? (
                 <ArenaStageCanvas
                   promotionId={state.promotionId}

@@ -17,6 +17,9 @@ import {
   evaluateChoreographyMotion,
   getBrandArenaPalette,
 } from '../game/arena3dDirector';
+import { detectSoftwareWebGL } from '../game/webglUtils';
+import { coordinateMatchActors } from '../game/matchInteraction';
+import { getWrestlerModelSpec } from '../game/wrestlerModelRegistry';
 import { getWrestlerPortrait } from '../game/catalog';
 import {
   ArenaSponsorDeal,
@@ -27,6 +30,12 @@ import {
 } from '../game/types';
 import { ArenaWorld, createArenaWorld } from './arena3d/arenaProps';
 import { createContactShadowTexture, TitantronRenderer } from './arena3d/arenaTextures';
+import {
+  disposeRiggedModelActor,
+  loadRiggedModelActor,
+  RiggedModelActor,
+  updateRiggedModelActor,
+} from './arena3d/riggedModelActor';
 import {
   createWrestlerRig,
   disposeWrestlerRig,
@@ -69,21 +78,6 @@ const CAMERA_OPTIONS: { id: CameraPresetId; label: string }[] = [
 // Reusable module-scope math temporaries (zero per-frame allocations)
 const _camTargetPos = new THREE.Vector3();
 const _camLookTarget = new THREE.Vector3();
-
-function detectSoftwareWebGL(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) ?? '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
 
 export function Arena3DStage({
   promotionId,
@@ -311,6 +305,9 @@ export function Arena3DStage({
     let lastManualPyroSeen = initialSim.manualPyroKey ?? 0;
     let slowMoTimer = 1;
 
+    const riggedActors = new Map<string, RiggedModelActor>();
+    const pendingRiggedLoads = new Set<string>();
+
     const syncRigs = (actors: ChoreographyFrame['actors'], roster: Wrestler[]) => {
       const neededIds = new Set(actors.map((a) => a.wrestlerId));
       for (const [id, rig] of rigs.entries()) {
@@ -320,15 +317,47 @@ export function Arena3DStage({
           rigs.delete(id);
         }
       }
+      for (const [id, rActor] of riggedActors.entries()) {
+        if (!neededIds.has(id)) {
+          disposeRiggedModelActor(rActor);
+          riggedActors.delete(id);
+        }
+      }
       for (const act of actors) {
-        if (!rigs.has(act.wrestlerId)) {
+        if (!rigs.has(act.wrestlerId) && !riggedActors.has(act.wrestlerId)) {
           const wrestler = roster.find((w) => w.id === act.wrestlerId);
           if (!wrestler) continue;
+          // Immediate procedural rig ensures zero blank ring frames & automatic fallback
           const rig = createWrestlerRig(wrestler, contactShadowTex);
           rig.root.position.set(act.position.x, act.position.y, act.position.z);
           rig.root.rotation.y = act.yaw;
           scene.add(rig.root);
           rigs.set(act.wrestlerId, rig);
+
+          // If a rigged GLB/FBX model is registered for this wrestler, load & swap seamlessly
+          const modelSpec = getWrestlerModelSpec(wrestler.id);
+          if (modelSpec && !pendingRiggedLoads.has(wrestler.id)) {
+            pendingRiggedLoads.add(wrestler.id);
+            loadRiggedModelActor(modelSpec, contactShadowTex, isSoftwareGl).then((loaded) => {
+              pendingRiggedLoads.delete(wrestler.id);
+              if (disposed || !loaded) {
+                if (loaded) disposeRiggedModelActor(loaded);
+                return;
+              }
+              const oldRig = rigs.get(wrestler.id);
+              if (!oldRig) {
+                // Wrestler left the ring while model was downloading
+                disposeRiggedModelActor(loaded);
+                return;
+              }
+              scene.remove(oldRig.root);
+              disposeWrestlerRig(oldRig);
+              rigs.delete(wrestler.id);
+              scene.add(loaded.root);
+              scene.add(loaded.shadowMesh);
+              riggedActors.set(wrestler.id, loaded);
+            });
+          }
         }
       }
     };
@@ -495,7 +524,13 @@ export function Arena3DStage({
 
       shakeTrauma = Math.max(0, shakeTrauma - poseDt * 1.9);
 
-      for (const actor of dynamicFrame.actors) {
+      const coordinated = coordinateMatchActors(dynamicFrame.actors);
+      for (const actor of coordinated.actors) {
+        const rActor = riggedActors.get(actor.wrestlerId);
+        if (rActor) {
+          updateRiggedModelActor(rActor, actor, dt);
+          continue;
+        }
         const rig = rigs.get(actor.wrestlerId);
         if (rig) {
           updateWrestlerRig(rig, actor, elapsed, poseDt);
@@ -587,6 +622,10 @@ export function Arena3DStage({
         disposeWrestlerRig(rig);
       }
       rigs.clear();
+      for (const rActor of riggedActors.values()) {
+        disposeRiggedModelActor(rActor);
+      }
+      riggedActors.clear();
       disposeWrestlerRig(refereeRig);
       arenaWorld.dispose();
       titantron.dispose();

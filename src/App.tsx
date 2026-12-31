@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Calendar,
@@ -66,7 +66,10 @@ import { FinancesView } from './components/FinancesView';
 import { InboxView } from './components/InboxView';
 import { LiveShowModal } from './components/LiveShowModal';
 import { PauseMenuModal } from './components/PauseMenuModal';
-import { CenaRigTestStage } from './components/CenaRigTestStage';
+
+const CenaRigTestStage = lazy(() =>
+  import('./components/CenaRigTestStage').then((m) => ({ default: m.CenaRigTestStage }))
+);
 
 type AppScreen = 'title' | 'playing' | 'cena_test';
 
@@ -197,8 +200,23 @@ export default function App() {
   const brandTheme = getBrandTheme(gameState.promotionId);
 
   if (screen === 'cena_test') {
-    return <CenaRigTestStage onExit={() => setScreen('title')} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="h-screen w-screen bg-[#070A10] text-brand-muted flex items-center justify-center text-sm">
+            Loading 3D rig sandbox…
+          </div>
+        }
+      >
+        <CenaRigTestStage onExit={() => setScreen('title')} />
+      </Suspense>
+    );
   }
+
+  const showDevTools = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('dev') === '1';
+  }, []);
 
   if (screen === 'title') {
     return (
@@ -209,7 +227,7 @@ export default function App() {
         savedWeek={savedSnapshot?.week}
         onStartNew={handleStartNew}
         onContinue={handleContinue}
-        onOpenCenaTest={() => setScreen('cena_test')}
+        onOpenCenaTest={showDevTools ? () => setScreen('cena_test') : undefined}
       />
     );
   }
@@ -273,7 +291,7 @@ export default function App() {
             {gameState.promotion.name}
           </div>
           <div className="text-[11px] text-brand-dim font-mono-num">
-            Week {gameState.week} · {formatWeekDate(gameState.week, gameState.year)}
+            Week {gameState.week} · {formatWeekDate(gameState.week, gameState.year)}, {gameState.year}
           </div>
           <button
             type="button"
@@ -534,6 +552,10 @@ export default function App() {
               onScheduleCashIn={(caseId) => {
                 const box = (gameState.briefcases ?? []).find((b) => b.id === caseId);
                 if (!box || !box.holderId) return;
+                if (gameState.week > box.expiresWeek) {
+                  notify(`This ${box.label} has expired and can no longer be cashed in.`);
+                  return;
+                }
                 const holder = gameState.roster.find((w) => w.id === box.holderId);
                 const targetChamp = gameState.championships.find((c) =>
                   box.division === 'women' ? c.division === 'women' : c.division === 'world'
@@ -680,10 +702,14 @@ export default function App() {
         }}
         onResume={() => setPauseOpen(false)}
         onSave={() => {
-          saveGameToStorage(gameState);
-          setSavedSnapshot(gameState);
-          setPauseOpen(false);
-          notify('Career saved to browser storage.');
+          const saved = saveGameToStorage(gameState);
+          if (saved) {
+            setSavedSnapshot(gameState);
+            setPauseOpen(false);
+            notify('Career saved to browser storage.');
+          } else {
+            notify('Could not save career — browser storage may be full or restricted.');
+          }
         }}
         onReturnTitle={() => {
           setPauseOpen(false);

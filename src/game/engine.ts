@@ -170,7 +170,18 @@ export function validateCard(card: BookedSegment[], state: GameState): Validatio
           message: `"${seg.title}" needs a booked winner.`,
         });
       }
+      const seenInMatch = new Set<string>();
       for (const pid of seg.participantIds) {
+        if (seenInMatch.has(pid)) {
+          const w = state.roster.find((r) => r.id === pid);
+          issues.push({
+            level: 'error',
+            segmentId: seg.id,
+            message: `Duplicate participant: ${w?.name ?? 'A wrestler'} cannot be booked multiple times in "${seg.title}".`,
+          });
+          continue;
+        }
+        seenInMatch.add(pid);
         const count = (matchUsage.get(pid) ?? 0) + 1;
         matchUsage.set(pid, count);
         if (count === 2) {
@@ -1154,6 +1165,72 @@ export function applyShowResults(
     }
   }
 
+  // Move expired contracts to free agency (preserving minimum 6-wrestler playable roster & avoiding duplicates)
+  let nextFreeAgents = [...state.freeAgents];
+  const departingWrestlers: Wrestler[] = [];
+  const survivingRoster: Wrestler[] = [];
+  for (const w of roster) {
+    if (w.contract.weeksRemaining <= 0 && survivingRoster.length + (roster.length - survivingRoster.length - departingWrestlers.length - 1) >= 6) {
+      departingWrestlers.push(w);
+    } else {
+      survivingRoster.push(w);
+    }
+  }
+  if (departingWrestlers.length > 0) {
+    const departedIds = new Set(departingWrestlers.map((w) => w.id));
+    roster = survivingRoster;
+    for (const departed of departingWrestlers) {
+      if (!nextFreeAgents.some((fa) => fa.id === departed.id)) {
+        nextFreeAgents.unshift({
+          ...departed,
+          contract: { weeklyWage: 0, weeksRemaining: 0, exclusive: false },
+          resting: false,
+        });
+      }
+      newsBullets.push(`${departed.name}'s contract expired and they entered free agency.`);
+      newInbox.push({
+        id: `expired_${state.week}_${departed.id}`,
+        week: state.week + 1,
+        sender: 'Talent Relations',
+        role: 'Contract Department',
+        subject: `Contract Expired: ${departed.name}`,
+        body: `${departed.name}'s deal has expired and they have entered the free-agent pool. You can re-sign them from Scouting.`,
+        category: 'talent',
+        read: false,
+        resolved: true,
+        relatedWrestlerId: departed.id,
+      });
+    }
+    championships = championships.map((c) => {
+      if (!c.holderIds.some((id) => departedIds.has(id))) return c;
+      newsBullets.push(`${c.name} was vacated after a champion departed via contract expiry.`);
+      return { ...c, holderIds: [], defenses: 0 };
+    });
+    storylines = storylines.map((s) => {
+      if (!s.participantIds.some((id) => departedIds.has(id))) return s;
+      const participantIds = s.participantIds.filter((id) => !departedIds.has(id));
+      return {
+        ...s,
+        participantIds,
+        active: participantIds.length >= 2 ? s.active : false,
+      };
+    });
+    factions = factions.map((f) => {
+      if (!f.memberIds.some((id) => departedIds.has(id))) return f;
+      const memberIds = f.memberIds.filter((id) => !departedIds.has(id));
+      return {
+        ...f,
+        memberIds,
+        leaderId: f.leaderId && departedIds.has(f.leaderId) ? memberIds[0] ?? null : f.leaderId,
+        active: memberIds.length >= 2 ? f.active : false,
+      };
+    });
+    briefcases = briefcases.map((b) =>
+      b.holderId && departedIds.has(b.holderId) ? { ...b, holderId: null } : b
+    );
+  }
+
+
   // Evaluate TV Network Deal & Arena Sponsor Objectives
   const dealEval = evaluateWeeklyDeals(state, show, metrics.tvRating, metrics.attendance, finalSegments);
   metrics.financials.sponsorRevenue = dealEval.sponsorBonus;
@@ -1215,6 +1292,75 @@ export function applyShowResults(
   );
 
   const nextWeek = state.week + 1;
+  const rolledNewYear = nextWeek > 1 && (nextWeek - 1) % 52 === 0;
+  const nextYear = rolledNewYear ? state.year + 1 : state.year;
+
+  // Enforce Money in the Bank briefcase expiration once nextWeek passes expiresWeek
+  briefcases = briefcases.map((b) => {
+    if (!b.holderId || nextWeek <= b.expiresWeek) return b;
+    const formerHolder = roster.find((w) => w.id === b.holderId)?.name ?? 'Former holder';
+    newsBullets.push(`${formerHolder}'s ${b.label} expired uncashed and is now vacant.`);
+    newInbox.push({
+      id: `mitb_exp_${nextWeek}_${b.id}`,
+      week: nextWeek,
+      sender: 'Championship Committee',
+      role: 'Title Operations',
+      subject: `Briefcase Expired: ${b.label}`,
+      body: `${formerHolder} failed to cash in the ${b.label} before Week ${b.expiresWeek}. The contract is now expired and vacant.`,
+      category: 'talent',
+      read: false,
+      resolved: true,
+      relatedWrestlerId: b.holderId,
+    });
+    return { ...b, holderId: null };
+  });
+
+  const ageAndProgressWrestler = (w: Wrestler): Wrestler => {
+    const nextAge = w.age + 1;
+    const attrs = { ...w.attributes };
+    const cap = w.potential ?? 98;
+    const grow = (val: number, delta: number) => clamp(val + delta, 35, Math.min(99, cap));
+    const decline = (val: number, delta: number) => clamp(val - delta, 35, 99);
+
+    if (nextAge <= 28) {
+      attrs.psychology = grow(attrs.psychology, 2);
+      attrs.technical = grow(attrs.technical, 2);
+      attrs.micSkills = grow(attrs.micSkills, 1);
+      attrs.charisma = grow(attrs.charisma, 1);
+      attrs.stamina = grow(attrs.stamina, 1);
+      attrs.safety = grow(attrs.safety, 1);
+    } else if (nextAge <= 34) {
+      attrs.psychology = grow(attrs.psychology, 1);
+      attrs.micSkills = grow(attrs.micSkills, 1);
+    } else if (nextAge <= 39) {
+      attrs.psychology = grow(attrs.psychology, 1);
+      attrs.stamina = decline(attrs.stamina, 1);
+    } else {
+      attrs.stamina = decline(attrs.stamina, 2);
+      attrs.highFlying = decline(attrs.highFlying, 2);
+      attrs.brawling = decline(attrs.brawling, 1);
+    }
+
+    return { ...w, age: nextAge, attributes: attrs };
+  };
+
+  if (rolledNewYear) {
+    roster = roster.map(ageAndProgressWrestler);
+    nextFreeAgents = nextFreeAgents.map(ageAndProgressWrestler);
+    newsBullets.push(`New season underway: Welcome to ${nextYear}! Roster ages and attributes updated.`);
+    newInbox.push({
+      id: `new_year_${nextYear}`,
+      week: nextWeek,
+      sender: 'Claire Bennett',
+      role: 'Executive Office',
+      subject: `Season ${nextYear} Begins`,
+      body: `Another 52-week television year is in the books. All roster and free-agent wrestlers have aged one year, with prospects progressing and veterans shifting into peak or decline curves.`,
+      category: 'finance',
+      read: false,
+      resolved: true,
+    });
+  }
+
   if (!nextCalendar.some((c) => c.week >= nextWeek + 4)) {
     const lastWeek = nextCalendar[nextCalendar.length - 1]?.week ?? state.week;
     nextCalendar = [...nextCalendar, ...buildCalendar(state.promotionId, lastWeek + 1, 8)];
@@ -1239,7 +1385,17 @@ export function applyShowResults(
   const currentRivals = state.rivals ?? createInitialRivals(state.promotionId);
   const rivalAggression = state.settings?.rivalAggression ?? 1.0;
   const { nextRivals, headlines: rivalHeadlines } = advanceRivals(currentRivals, state.week, rng, rivalAggression);
+  const seasonHeadlines: IndustryHeadline[] = rolledNewYear
+    ? [
+        {
+          week: nextWeek,
+          promotionShort: 'WIRE',
+          text: `The ${nextYear} wrestling season kicks off across all major promotions.`,
+        },
+      ]
+    : [];
   const nextIndustryNews: IndustryHeadline[] = [
+    ...seasonHeadlines,
     {
       week: state.week,
       promotionShort: state.promotion.shortName,
@@ -1252,6 +1408,7 @@ export function applyShowResults(
   const nextStateBase: GameState = {
     ...state,
     week: nextWeek,
+    year: nextYear,
     balance: nextBalance,
     fanBase: nextFanBase,
     tvRating: metrics.tvRating,
@@ -1262,6 +1419,7 @@ export function applyShowResults(
     prestige: clamp(state.prestige + prestigeDelta, 15, 100),
     boardConfidence: clamp(state.boardConfidence + confidenceDelta, 5, 100),
     roster,
+    freeAgents: nextFreeAgents,
     championships,
     storylines,
     calendar: nextCalendar,
@@ -1420,6 +1578,28 @@ export function releaseWrestler(
     participantIds: s.participantIds.filter((id) => id !== wrestlerId),
     winnerIds: s.winnerIds.filter((id) => id !== wrestlerId),
   }));
+  const storylines = state.storylines.map((s) => {
+    if (!s.participantIds.includes(wrestlerId)) return s;
+    const participantIds = s.participantIds.filter((id) => id !== wrestlerId);
+    return {
+      ...s,
+      participantIds,
+      active: participantIds.length >= 2 ? s.active : false,
+    };
+  });
+  const factions = (state.factions ?? []).map((f) => {
+    if (!f.memberIds.includes(wrestlerId)) return f;
+    const memberIds = f.memberIds.filter((id) => id !== wrestlerId);
+    return {
+      ...f,
+      memberIds,
+      leaderId: f.leaderId === wrestlerId ? memberIds[0] ?? null : f.leaderId,
+      active: memberIds.length >= 2 ? f.active : false,
+    };
+  });
+  const briefcases = (state.briefcases ?? []).map((b) =>
+    b.holderId === wrestlerId ? { ...b, holderId: null } : b
+  );
 
   return {
     ok: true,
@@ -1430,6 +1610,9 @@ export function releaseWrestler(
       roster: state.roster.filter((r) => r.id !== wrestlerId),
       freeAgents: [{ ...w, contract: { weeklyWage: 0, weeksRemaining: 0, exclusive: false } }, ...state.freeAgents],
       currentCard: card,
+      storylines,
+      factions: state.factions ? factions : state.factions,
+      briefcases: state.briefcases ? briefcases : state.briefcases,
       ledger:
         buyout > 0
           ? [
@@ -1809,6 +1992,7 @@ export function quickSimWeeks(
         varianceNote: est.varianceNote,
         turnWrestlerIds: seg.turnWrestlerIds,
         isCashIn: seg.isCashIn,
+        isMainEvent: seg.isMainEvent,
       };
     });
 
@@ -1864,18 +2048,60 @@ export function resolveInboxDecision(
   let note = 'Decision recorded.';
   const target = msg.relatedWrestlerId ? next.roster.find((r) => r.id === msg.relatedWrestlerId) : undefined;
 
+  let ledger = state.ledger;
+  const chargeExpense = (amount: number, label: string): boolean => {
+    if (next.balance < amount) return false;
+    next.balance -= amount;
+    ledger = [
+      {
+        week: state.week,
+        label,
+        revenue: 0,
+        expense: amount,
+        net: -amount,
+        balanceAfter: next.balance,
+      },
+      ...ledger,
+    ];
+    return true;
+  };
+
   if (optionId === 'hype_main') {
     const first = next.storylines.find((s) => s.active);
     if (first) first.heat = clamp(first.heat + 8, 0, 100);
     note = 'Spotlighted the World Title rivalry (+8 heat).';
   } else if (optionId === 'promo_blitz') {
-    if (next.balance >= 60000) {
-      next.balance -= 60000;
+    if (chargeExpense(60000, 'Inbox: Ad Blitz')) {
       next.fanBase += 45000;
       note = 'Launched ad blitz (-$60,000, +45,000 fans).';
     } else {
       note = 'Insufficient budget for ad blitz.';
     }
+  } else if (optionId === 'free_shirt') {
+    if (chargeExpense(5000, 'Inbox: Fan Merch Pack')) {
+      next.fanBase += 5000;
+      note = 'Sent free merch packs to front-row fans (-$5,000, +5,000 fans).';
+    } else {
+      note = 'Insufficient budget for fan merch packs.';
+    }
+  } else if (optionId === 'ignore_fans') {
+    note = 'Brushed off front-row complaints (zero cost · classic heel attitude).';
+  } else if (optionId === 'upgrade_catering') {
+    if (chargeExpense(12000, 'Inbox: Catering Upgrade')) {
+      next.roster = next.roster.map((w) => ({
+        ...w,
+        morale: clamp(w.morale + 8, 1, 100),
+      }));
+      note = 'Upgraded backstage catering (-$12,000, +8 morale roster-wide).';
+    } else {
+      note = 'Insufficient budget to upgrade catering.';
+    }
+  } else if (optionId === 'tough_love') {
+    next.roster = next.roster.map((w) => ({
+      ...w,
+      morale: clamp(w.morale - 4, 1, 100),
+    }));
+    note = 'Kept the damp muffins (-4 morale roster-wide · builds grit).';
   } else if (optionId === 'reassure' && target) {
     target.morale = clamp(target.morale + 12, 1, 100);
     note = 'Reassured talent (+12 morale).';
@@ -1889,8 +2115,7 @@ export function resolveInboxDecision(
     target.popularity = clamp(target.popularity + 3, 1, 100);
     note = `Elevated ${target.name} to ${target.push.replace('_', ' ')} (+14 morale, +3 pop).`;
   } else if (optionId === 'bonus_pay' && target) {
-    if (next.balance >= 25000) {
-      next.balance -= 25000;
+    if (chargeExpense(25000, `Inbox: Talent Bonus (${target.name})`)) {
       target.morale = clamp(target.morale + 12, 1, 100);
       note = `Issued $25,000 bonus to ${target.name} (+12 morale).`;
     } else {
@@ -1908,12 +2133,15 @@ export function resolveInboxDecision(
     target.morale = clamp(target.morale + 10, 1, 100);
     note = `Gave ${target.name} a paid week off (+10 morale).`;
   } else if (optionId === 'faction_summit' && target) {
-    if (next.balance >= 10000) next.balance -= 10000;
-    target.morale = clamp(target.morale + 8, 1, 100);
-    next.factions = (next.factions ?? []).map((f) =>
-      f.memberIds.includes(target.id) ? { ...f, chemistry: clamp(f.chemistry + 6, 20, 100) } : f
-    );
-    note = 'Hosted team summit (+6 faction chemistry, +8 morale).';
+    if (chargeExpense(10000, `Inbox: Team Summit (${target.name})`)) {
+      target.morale = clamp(target.morale + 8, 1, 100);
+      next.factions = (next.factions ?? []).map((f) =>
+        f.memberIds.includes(target.id) ? { ...f, chemistry: clamp(f.chemistry + 6, 20, 100) } : f
+      );
+      note = 'Hosted team summit (-$10,000, +6 faction chemistry, +8 morale).';
+    } else {
+      note = 'Insufficient budget to host team summit.';
+    }
   } else if (optionId === 'tease_split' && target) {
     target.momentum = clamp(target.momentum + 10, 1, 100);
     note = 'Turned backstage friction into TV tension (+10 momentum).';
@@ -1921,16 +2149,18 @@ export function resolveInboxDecision(
     target.morale = clamp(target.morale - 5, 1, 100);
     note = 'Stayed hands-off on locker-room friction (-5 morale).';
   } else if (optionId === 'grassroots') {
-    if (next.balance >= 25000) {
-      next.balance -= 25000;
+    if (chargeExpense(25000, 'Inbox: Grassroots Fan Event')) {
       next.fanBase += 20000;
       next.prestige = clamp(next.prestige + 3, 1, 100);
       note = 'Hosted fan event (-$25,000, +20,000 fans, +3 prestige).';
+    } else {
+      note = 'Insufficient budget for grassroots fan event.';
     }
   } else if (optionId === 'stay_lean') {
     note = 'Kept cash reserves untouched.';
   }
 
+  next.ledger = ledger;
   next.inbox = next.inbox.map((m) =>
     m.id === messageId ? { ...m, read: true, resolved: true, resolutionNote: note } : m
   );

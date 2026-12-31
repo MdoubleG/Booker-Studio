@@ -868,6 +868,16 @@ export function buildCommentaryBeats(
   return beats;
 }
 
+export function getMerchMultiplier(w: Pick<Wrestler, 'merchFactor'>): number {
+  if (typeof w.merchFactor !== 'number' || !Number.isFinite(w.merchFactor) || w.merchFactor <= 0) {
+    return 1.0;
+  }
+  // Support both direct multipliers (~0.5–2.0) and legacy 0–100 custom-wrestler scores
+  return w.merchFactor > 5
+    ? clamp(w.merchFactor / 65, 0.5, 1.6)
+    : clamp(w.merchFactor, 0.5, 2.0);
+}
+
 export function calculateShowMetrics(
   show: ShowCalendarEntry,
   segmentResults: SegmentResult[],
@@ -905,12 +915,13 @@ export function calculateShowMetrics(
   }
 
   // Weight main event strongly (classic wrestling rule: fans remember the main event)
+  const hasExplicitMainEvent = segmentResults.some((s) => s.isMainEvent);
   let weightedSum = 0;
   let weightTotal = 0;
   segmentResults.forEach((seg, idx) => {
-    const isLast = idx === segmentResults.length - 1;
+    const isMain = hasExplicitMainEvent ? Boolean(seg.isMainEvent) : idx === segmentResults.length - 1;
     const isOpener = idx === 0;
-    const weight = isLast ? 2.2 : isOpener ? 1.2 : 1.0;
+    const weight = isMain ? 2.2 : isOpener ? 1.2 : 1.0;
     weightedSum += seg.rating * weight;
     weightTotal += weight;
   });
@@ -932,9 +943,27 @@ export function calculateShowMetrics(
   const revScale = 1.2 - 0.2 * difficulty;
   const costScale = 0.8 + 0.2 * difficulty;
 
+  const featuredIds = new Set(segmentResults.flatMap((s) => s.participantIds));
+  const merchRoster = state.roster.filter((w) => featuredIds.has(w.id));
+  const merchPool = merchRoster.length > 0 ? merchRoster : state.roster;
+  const popWeightTotal = merchPool.reduce((sum, w) => sum + Math.max(10, w.popularity), 0);
+  const rosterMerchMult =
+    popWeightTotal > 0
+      ? clamp(
+          merchPool.reduce(
+            (sum, w) => sum + Math.max(10, w.popularity) * getMerchMultiplier(w),
+            0
+          ) / popWeightTotal,
+          0.5,
+          1.8
+        )
+      : 1.0;
+
   const ticketMult = show.tier === 'ppv' ? 1.45 : 1.0;
   const gateRevenue = Math.round(attendance * state.promotion.avgTicketPrice * ticketMult * revScale);
-  const merchRevenue = Math.round(attendance * (show.tier === 'ppv' ? 18 : 11) * (0.85 + overallRating / 10) * revScale);
+  const merchRevenue = Math.round(
+    attendance * (show.tier === 'ppv' ? 18 : 11) * (0.85 + overallRating / 10) * rosterMerchMult * revScale
+  );
   const activeTvPayout = state.tvDeal ? state.tvDeal.weeklyPayout : state.promotion.broadcastFeePerTv;
   const activePpvPayout = state.tvDeal ? state.tvDeal.ppvBonus : state.promotion.broadcastFeePerPpv;
   const broadcastRevenue = Math.round(
