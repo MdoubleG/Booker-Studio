@@ -1107,3 +1107,79 @@ test('calculateShowMetrics weights explicit isMainEvent segment regardless of ar
   assert.equal(metricsFallback.overallRating, 2.5);
 });
 
+test('merchFactor scales show merchRevenue and flows accurately into the financial ledger', () => {
+  const baseState = createInitialState('wwe_raw');
+  const show = getCurrentShow(baseState);
+  const segRes: SegmentResult = {
+    segmentId: 'seg_merch',
+    title: 'Main Event Merch Test',
+    type: 'match',
+    matchType: 'singles',
+    participantIds: ['raw_punk', 'raw_seth'],
+    winnerIds: ['raw_punk'],
+    championshipId: null,
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 15,
+    actualMinutes: 15,
+    rating: 4.0,
+    crowdHeatEnd: 85,
+    heatCurve: [65, 75, 85],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent: true,
+  };
+
+  const highMerchState = {
+    ...baseState,
+    roster: baseState.roster.map((w) =>
+      w.id === 'raw_punk' || w.id === 'raw_seth' ? { ...w, merchFactor: 1.5 } : w
+    ),
+  };
+  const lowMerchState = {
+    ...baseState,
+    roster: baseState.roster.map((w) =>
+      w.id === 'raw_punk' || w.id === 'raw_seth' ? { ...w, merchFactor: 0.6 } : w
+    ),
+  };
+
+  const highMetrics = calculateShowMetrics(show, [segRes], highMerchState);
+  const lowMetrics = calculateShowMetrics(show, [segRes], lowMerchState);
+  assert.ok(
+    highMetrics.financials.merchRevenue > lowMetrics.financials.merchRevenue,
+    `Expected higher merchFactor to increase merchRevenue (${highMetrics.financials.merchRevenue} vs ${lowMetrics.financials.merchRevenue})`
+  );
+
+  // Also ensure 0-100 scale merchFactor (from custom wrestlers) works sensibly without 100x explosion
+  const customScaleState = {
+    ...baseState,
+    roster: baseState.roster.map((w) =>
+      w.id === 'raw_punk' || w.id === 'raw_seth' ? { ...w, merchFactor: 95 } : w
+    ),
+  };
+  const customMetrics = calculateShowMetrics(show, [segRes], customScaleState);
+  assert.ok(
+    customMetrics.financials.merchRevenue > lowMetrics.financials.merchRevenue &&
+      customMetrics.financials.merchRevenue < lowMetrics.financials.merchRevenue * 4,
+    `0-100 merchFactor should scale reasonably, got ${customMetrics.financials.merchRevenue}`
+  );
+
+  // Verify ledger records totalRevenue including merchRevenue and matches balance delta
+  const { nextState, showResult } = applyShowResults(highMerchState, [segRes], () => 0.99);
+  const latestLedger = nextState.ledger[0];
+  assert.equal(latestLedger.revenue, showResult.financials.totalRevenue);
+  assert.equal(
+    latestLedger.revenue,
+    showResult.financials.gateRevenue +
+      showResult.financials.merchRevenue +
+      showResult.financials.broadcastRevenue +
+      (showResult.financials.sponsorRevenue ?? 0)
+  );
+  assert.equal(latestLedger.balanceAfter, nextState.balance);
+  assert.equal(nextState.balance - highMerchState.balance, latestLedger.net);
+});
+
+
