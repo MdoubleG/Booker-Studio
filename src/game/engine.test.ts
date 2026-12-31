@@ -1058,3 +1058,52 @@ test('card validation rejects duplicate wrestlers booked in the same match segme
     `Expected duplicate participant error, got: ${JSON.stringify(issues)}`
   );
 });
+
+test('calculateShowMetrics weights explicit isMainEvent segment regardless of array order', () => {
+  const state = createInitialState('wwe_raw');
+  const show = getCurrentShow(state);
+  const makeSeg = (id: string, rating: number, isMainEvent?: boolean): SegmentResult => ({
+    segmentId: id,
+    title: id,
+    type: 'match',
+    matchType: 'singles',
+    participantIds: ['raw_punk', 'raw_drew'],
+    winnerIds: ['raw_punk'],
+    championshipId: null,
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 15,
+    actualMinutes: 15,
+    rating,
+    crowdHeatEnd: 80,
+    heatCurve: [60, 70, 80],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent,
+  });
+
+  // Main event (5.0★) is NOT last (e.g., followed by a short 1.0★ angle/post-show cash-in or cooldown)
+  const withExplicitMainFirst = [
+    makeSeg('opener', 3.0, false),
+    makeSeg('explicit_main', 5.0, true),
+    makeSeg('post_seg', 1.0, false),
+  ];
+  const metricsExplicit = calculateShowMetrics(show, withExplicitMainFirst, state);
+
+  // Without explicit isMainEvent, last segment (1.0★) gets 2.2 weight and drags overall way down
+  const withoutExplicitFlag = [
+    makeSeg('opener', 3.0),
+    makeSeg('middle', 5.0),
+    makeSeg('post_seg', 1.0),
+  ];
+  const metricsFallback = calculateShowMetrics(show, withoutExplicitFlag, state);
+
+  // Expected explicit: (3.0*1.2 + 5.0*2.2 + 1.0*1.0) / 4.4 = 15.6 / 4.4 ≈ 3.55 -> 3.5★
+  // Expected fallback: (3.0*1.2 + 5.0*1.0 + 1.0*2.2) / 4.4 = 10.8 / 4.4 ≈ 2.45 -> 2.5★
+  assert.equal(metricsExplicit.overallRating, 3.5);
+  assert.equal(metricsFallback.overallRating, 2.5);
+});
+

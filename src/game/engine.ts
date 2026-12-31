@@ -1845,6 +1845,7 @@ export function quickSimWeeks(
         varianceNote: est.varianceNote,
         turnWrestlerIds: seg.turnWrestlerIds,
         isCashIn: seg.isCashIn,
+        isMainEvent: seg.isMainEvent,
       };
     });
 
