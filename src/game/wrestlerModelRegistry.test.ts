@@ -56,3 +56,54 @@ test('wrestlerModelRegistry supports custom clip sets and test reset', () => {
   resetWrestlerModelRegistryForTest();
   for (const s of saved) registerWrestlerModel(s);
 });
+
+test('raw_cena is seeded in RAW, registered to the Mixamo rigged FBX, and all 7 animation files exist on disk', async () => {
+  const { existsSync, statSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { createInitialState } = await import('./engine');
+
+  const rawState = createInitialState('wwe_raw');
+  const cena = rawState.roster.find((w) => w.id === 'raw_cena');
+  assert.ok(cena, 'John Cena (raw_cena) must exist on the default RAW roster');
+  assert.equal(cena.name, 'John Cena');
+
+  const cenaSpec = getWrestlerModelSpec('raw_cena');
+  assert.ok(cenaSpec, 'raw_cena must be registered in wrestlerModelRegistry');
+  assert.equal(cenaSpec.modelUrl, '/models/characters/john_cena_mixamo_rigged.fbx');
+  assert.equal(cenaSpec.format, 'fbx');
+  assert.equal(cenaSpec.hipsBoneName, 'mixamorigHips');
+
+  // Unregistered wrestlers must fall back to procedural rigs cleanly
+  assert.equal(getWrestlerModelSpec('raw_gunther'), null);
+
+  // Verify model and every referenced animation clip file exist and are non-empty on disk
+  const publicDir = resolve(process.cwd(), 'public');
+  const modelPath = resolve(publicDir, cenaSpec.modelUrl.replace(/^\/+/, ''));
+  assert.ok(existsSync(modelPath), `Missing model file: ${modelPath}`);
+  assert.ok(statSync(modelPath).size > 100_000, 'Model FBX should be non-trivial binary');
+
+  const clips = resolveWrestlerClips(cenaSpec);
+  const clipIds = new Set(clips.map((c) => c.id));
+  for (const expectedId of [
+    'idle',
+    'stance',
+    'move',
+    'strike_boxing',
+    'strike_front_kick',
+    'strike_roundhouse',
+    'react',
+    'knockdown',
+    'recovery',
+    'victory',
+  ]) {
+    assert.ok(clipIds.has(expectedId), `Missing expected clip id: ${expectedId}`);
+  }
+
+  const uniqueUrls = new Set(clips.map((c) => c.sourceUrl));
+  assert.equal(uniqueUrls.size, 7, 'All 7 unique Mixamo FBX animation files should be wired');
+  for (const url of uniqueUrls) {
+    const abs = resolve(publicDir, url.replace(/^\/+/, ''));
+    assert.ok(existsSync(abs), `Missing animation file: ${abs}`);
+    assert.ok(statSync(abs).size > 100_000, `Animation file appears truncated: ${abs}`);
+  }
+});

@@ -17,24 +17,83 @@ const CLOSE_CONTACT_POSES = new Set<WrestlerPoseId>([
   'mat_sell',
 ]);
 
-const ATTACK_POSES = new Set<WrestlerPoseId>([
-  'strike_windup',
-  'strike_hit',
-  'clothesline',
-  'spear_lunge',
-  'superkick',
-  'suplex_lift',
-  'suplex_slam',
-  'powerbomb_lift',
-  'powerbomb_slam',
-  'springboard',
-  'chair_swing',
-]);
-
 const REACTION_POSES = new Set<WrestlerPoseId>([
   'stagger_hit',
   'lifted_victim',
 ]);
+
+export interface WrestlerAnimSelection {
+  state: WrestlerAnimState;
+  preferredClipId: string;
+  variantIndex: number;
+}
+
+const BOXING_POSES = new Set<WrestlerPoseId>([
+  'strike_windup',
+  'strike_hit',
+  'clothesline',
+  'chair_swing',
+]);
+
+const FRONT_KICK_POSES = new Set<WrestlerPoseId>([
+  'spear_lunge',
+  'suplex_lift',
+  'suplex_slam',
+  'powerbomb_lift',
+  'powerbomb_slam',
+  'table_flip',
+]);
+
+const ROUNDHOUSE_POSES = new Set<WrestlerPoseId>([
+  'superkick',
+  'springboard',
+]);
+
+/**
+ * Maps director poses (from arena3dDirector ChoreographyFrame) to both a reusable
+ * semantic animation state and a preferred clip variant so live matches use all
+ * 7 Mixamo animations (FightingIdle, ShadowBoxing, Boxing, BigFrontKick,
+ * RoundHouseKick, KnockOut_Loser, KnockOut_Winner) driven by actual match events.
+ */
+export function mapPoseToAnimSelection(pose: WrestlerPoseId): WrestlerAnimSelection {
+  if (pose === 'idle' || pose === 'mic_talk') {
+    return { state: 'idle', preferredClipId: 'idle', variantIndex: 0 };
+  }
+  if (pose === 'ready_stance' || pose === 'lockup') {
+    return { state: 'stance', preferredClipId: 'stance', variantIndex: 0 };
+  }
+  if (
+    pose === 'walk_ramp' ||
+    pose === 'irish_whip_run' ||
+    pose === 'cash_in_sprint' ||
+    pose === 'cage_climb' ||
+    pose === 'ladder_climb'
+  ) {
+    return { state: 'move', preferredClipId: 'move', variantIndex: 0 };
+  }
+  if (BOXING_POSES.has(pose)) {
+    return { state: 'strike', preferredClipId: 'strike_boxing', variantIndex: 0 };
+  }
+  if (FRONT_KICK_POSES.has(pose)) {
+    return { state: 'strike', preferredClipId: 'strike_front_kick', variantIndex: 1 };
+  }
+  if (ROUNDHOUSE_POSES.has(pose)) {
+    return { state: 'strike', preferredClipId: 'strike_roundhouse', variantIndex: 2 };
+  }
+  if (REACTION_POSES.has(pose) || pose === 'turn_betrayal') {
+    return { state: 'react', preferredClipId: 'react', variantIndex: 0 };
+  }
+  if (pose === 'mat_sell' || pose === 'submission_hold' || pose === 'pin_cover') {
+    return { state: 'knockdown', preferredClipId: 'knockdown', variantIndex: 0 };
+  }
+  if (pose === 'kickout') {
+    return { state: 'recovery', preferredClipId: 'recovery', variantIndex: 0 };
+  }
+  if (pose === 'victory_belt' || pose === 'taunt') {
+    return { state: 'victory', preferredClipId: 'victory', variantIndex: 0 };
+  }
+  return { state: 'stance', preferredClipId: 'stance', variantIndex: 0 };
+}
 
 /**
  * Maps director poses (from arena3dDirector ChoreographyFrame) to reusable
@@ -42,17 +101,7 @@ const REACTION_POSES = new Set<WrestlerPoseId>([
  * coordinated attacks, reactions, knockdowns, and recoveries.
  */
 export function mapPoseToAnimState(pose: WrestlerPoseId): WrestlerAnimState {
-  if (pose === 'idle' || pose === 'mic_talk' || pose === 'taunt') return 'idle';
-  if (pose === 'ready_stance' || pose === 'lockup') return 'stance';
-  if (pose === 'walk_ramp' || pose === 'irish_whip_run' || pose === 'cash_in_sprint' || pose === 'cage_climb' || pose === 'ladder_climb') {
-    return 'move';
-  }
-  if (ATTACK_POSES.has(pose)) return 'strike';
-  if (REACTION_POSES.has(pose)) return 'react';
-  if (pose === 'mat_sell' || pose === 'submission_hold' || pose === 'pin_cover') return 'knockdown';
-  if (pose === 'kickout') return 'recovery';
-  if (pose === 'victory_belt') return 'victory';
-  return 'stance';
+  return mapPoseToAnimSelection(pose).state;
 }
 
 export interface CoordinatedActorsResult {

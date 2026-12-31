@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { ActorTargetState } from './arena3dDirector';
 import {
   coordinateMatchActors,
+  mapPoseToAnimSelection,
   mapPoseToAnimState,
   MIN_GRAPPLE_SEPARATION,
   MIN_STANDING_SEPARATION,
@@ -32,6 +33,22 @@ test('mapPoseToAnimState maps wrestling poses to reusable controller semantic st
   assert.equal(mapPoseToAnimState('mat_sell'), 'knockdown');
   assert.equal(mapPoseToAnimState('kickout'), 'recovery');
   assert.equal(mapPoseToAnimState('victory_belt'), 'victory');
+});
+
+test('mapPoseToAnimSelection assigns distinct Mixamo clips to boxing, front kick, roundhouse, react, knockdown, recovery, and victory', () => {
+  assert.equal(mapPoseToAnimSelection('idle').preferredClipId, 'idle');
+  assert.equal(mapPoseToAnimSelection('ready_stance').preferredClipId, 'stance');
+  assert.equal(mapPoseToAnimSelection('irish_whip_run').preferredClipId, 'move');
+  assert.equal(mapPoseToAnimSelection('strike_hit').preferredClipId, 'strike_boxing');
+  assert.equal(mapPoseToAnimSelection('clothesline').preferredClipId, 'strike_boxing');
+  assert.equal(mapPoseToAnimSelection('spear_lunge').preferredClipId, 'strike_front_kick');
+  assert.equal(mapPoseToAnimSelection('suplex_slam').preferredClipId, 'strike_front_kick');
+  assert.equal(mapPoseToAnimSelection('superkick').preferredClipId, 'strike_roundhouse');
+  assert.equal(mapPoseToAnimSelection('stagger_hit').preferredClipId, 'react');
+  assert.equal(mapPoseToAnimSelection('mat_sell').preferredClipId, 'knockdown');
+  assert.equal(mapPoseToAnimSelection('kickout').preferredClipId, 'recovery');
+  assert.equal(mapPoseToAnimSelection('victory_belt').preferredClipId, 'victory');
+  assert.equal(mapPoseToAnimSelection('taunt').preferredClipId, 'victory');
 });
 
 test('coordinateMatchActors prevents wrestler overlap and preserves tighter grapple spacing', () => {

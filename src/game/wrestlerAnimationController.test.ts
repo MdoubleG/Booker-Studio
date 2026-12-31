@@ -102,3 +102,39 @@ test('WrestlerAnimationController seekTo isolates active clip at requested time'
   assert.equal(ctrl.getActiveActionCount(), 1);
   ctrl.dispose();
 });
+
+test('two concurrent rigged wrestler controllers play distinct attacks, victory/defeat, and dispose cleanly', () => {
+  const actorA = makeControllerWithClips();
+  const actorB = makeControllerWithClips();
+  actorA.registerClip({ id: 'victory', state: 'victory', label: 'Victory', clip: makeDummyClip('victory', 1.8), loop: true });
+
+  // Both start in stance independently
+  actorA.playClip('stance', { crossfadeSec: 0 });
+  actorB.playClip('stance', { crossfadeSec: 0 });
+  assert.equal(actorA.getSnapshot().activeClipId, 'stance');
+  assert.equal(actorB.getSnapshot().activeClipId, 'stance');
+
+  // Actor A throws front kick while Actor B throws roundhouse
+  actorA.playClip('kick');
+  actorB.playClip('roundhouse');
+  actorA.update(0.1);
+  actorB.update(0.1);
+  assert.equal(actorA.getSnapshot().activeClipId, 'kick');
+  assert.equal(actorB.getSnapshot().activeClipId, 'roundhouse');
+
+  // Match finish: Actor A wins (victory loop), Actor B takes knockdown
+  actorA.playClip('victory');
+  actorB.playClip('knockdown');
+  assert.equal(actorA.getSnapshot().activeState, 'victory');
+  assert.equal(actorB.getSnapshot().activeState, 'knockdown');
+  assert.equal(actorA.getSnapshot().isLooping, true);
+  assert.equal(actorB.getSnapshot().isLooping, false);
+
+  // Clean disposal leaves zero registered clips or active actions
+  actorA.dispose();
+  actorB.dispose();
+  assert.equal(actorA.getActiveActionCount(), 0);
+  assert.equal(actorB.getActiveActionCount(), 0);
+  assert.equal(actorA.getSnapshot().registeredClipIds.length, 0);
+  assert.equal(actorB.getSnapshot().registeredClipIds.length, 0);
+});

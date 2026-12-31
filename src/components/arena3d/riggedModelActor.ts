@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ActorTargetState, RING_MAT_Y } from '../../game/arena3dDirector';
 import { loadAdaptedClip } from '../../game/animationClipCache';
 import { AssetLoaderManager } from '../../game/assetLoader';
-import { mapPoseToAnimState } from '../../game/matchInteraction';
+import { mapPoseToAnimSelection } from '../../game/matchInteraction';
 import {
   BoneFloorProbe,
   clampInsideRing,
@@ -25,6 +25,10 @@ export interface RiggedModelActor {
   controller: WrestlerAnimationController;
   floorProbes: BoneFloorProbe[];
   lastAnimState: WrestlerAnimState | null;
+  lastAnimClipId: string | null;
+  boneCount: number;
+  skinnedMeshCount: number;
+  hasTextures: boolean;
   shadowMesh: THREE.Mesh;
   shadowMat: THREE.MeshBasicMaterial;
   shadowGeo: THREE.PlaneGeometry;
@@ -72,12 +76,19 @@ export async function loadRiggedModelActor(
     }
 
     // Preserve all original textures/materials while ensuring shadows & culling are safe
+    let hasTextures = false;
     model.traverse((child) => {
       const mesh = child as THREE.Mesh;
       if (mesh.isMesh) {
         mesh.castShadow = !isSoftwareGl;
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (m && 'map' in m && (m as THREE.MeshStandardMaterial).map) {
+            hasTextures = true;
+          }
+        }
       }
     });
 
@@ -119,6 +130,7 @@ export async function loadRiggedModelActor(
     );
 
     controller.playState('stance', 0, { crossfadeSec: 0 });
+    const initialSnap = controller.getSnapshot();
     const floorProbes = collectFloorProbes(root);
 
     return {
@@ -129,7 +141,11 @@ export async function loadRiggedModelActor(
       mixer,
       controller,
       floorProbes,
-      lastAnimState: 'stance',
+      lastAnimState: initialSnap.activeState,
+      lastAnimClipId: initialSnap.activeClipId,
+      boneCount: diag.boneCount,
+      skinnedMeshCount: diag.skinnedMeshCount,
+      hasTextures,
       shadowMesh,
       shadowMat,
       shadowGeo,
@@ -145,22 +161,29 @@ export function updateRiggedModelActor(
   target: ActorTargetState,
   dt: number
 ): void {
-  const desiredState = mapPoseToAnimState(target.pose);
-  if (desiredState !== actor.lastAnimState) {
-    actor.controller.playState(desiredState, 0);
-    actor.lastAnimState = desiredState;
+  const selection = mapPoseToAnimSelection(target.pose);
+  if (selection.preferredClipId !== actor.lastAnimClipId || selection.state !== actor.lastAnimState) {
+    const playedPreferred = actor.controller.playClip(selection.preferredClipId);
+    if (!playedPreferred) {
+      actor.controller.playState(selection.state, selection.variantIndex);
+    }
+    const snap = actor.controller.getSnapshot();
+    actor.lastAnimState = snap.activeState;
+    actor.lastAnimClipId = snap.activeClipId;
   }
   actor.controller.update(dt);
 
   const clamped = clampInsideRing(target.position.x, target.position.z, RING_SAFE_HALF_EXTENT);
   const posX = target.position.z > RING_SAFE_HALF_EXTENT + 0.6 ? target.position.x : clamped.x;
   const posZ = target.position.z > RING_SAFE_HALF_EXTENT + 0.6 ? target.position.z : clamped.z;
+  // Director already emits world-space Y (includes RING_MAT_Y when standing on the mat).
+  const targetY = target.position.y;
 
-  actor.root.position.set(posX, RING_MAT_Y + target.position.y, posZ);
+  actor.root.position.set(posX, targetY, posZ);
   actor.root.rotation.y = target.yaw;
 
   if (actor.floorProbes.length > 0) {
-    groundActorToRingMat(actor.root, actor.floorProbes, RING_MAT_Y + target.position.y);
+    groundActorToRingMat(actor.root, actor.floorProbes, targetY);
   } else {
     actor.root.updateMatrixWorld(true);
   }

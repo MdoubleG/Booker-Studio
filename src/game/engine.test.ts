@@ -45,15 +45,17 @@ import {
 import { deserializeGameState, serializeGameState } from './storage';
 import { BookedSegment, SegmentResult } from './types';
 
-test('initial state builds 25 real-life wrestlers and 4 titles (incl. women) for RAW, SmackDown, and AEW', () => {
+test('initial state builds real-life wrestlers and 4 titles (incl. women) for RAW, SmackDown, and AEW', () => {
   for (const id of ['wwe_raw', 'wwe_sd', 'aew'] as const) {
     const state = createInitialState(id);
+    const expectedRoster = id === 'wwe_raw' ? 26 : 25;
+    const expectedMen = id === 'wwe_raw' ? 18 : 17;
     assert.equal(state.promotionId, id);
-    assert.equal(state.roster.length, 25, `${id} should have exactly 25 wrestlers`);
+    assert.equal(state.roster.length, expectedRoster, `${id} should have exactly ${expectedRoster} wrestlers`);
     const women = state.roster.filter((w) => w.gender === 'female');
     const men = state.roster.filter((w) => w.gender === 'male');
     assert.equal(women.length, 8, `${id} should have 8 women`);
-    assert.equal(men.length, 17, `${id} should have 17 men`);
+    assert.equal(men.length, expectedMen, `${id} should have ${expectedMen} men`);
     assert.equal(state.championships.length, 4, `${id} should have 4 championships`);
     assert.ok(
       state.championships.some((c) => c.division === 'women'),

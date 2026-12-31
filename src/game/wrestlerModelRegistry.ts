@@ -87,6 +87,16 @@ export const DEFAULT_MIXAMO_CLIP_SET: readonly WrestlerModelClipSpec[] = [
     returnToState: 'stance',
   },
   {
+    id: 'react',
+    state: 'react',
+    label: 'Hit Reaction',
+    sourceUrl: '/models/animations/KnockOut_Loser_mixamo.fbx',
+    trimStartSec: 8.8,
+    trimEndSec: 10.6,
+    loop: false,
+    returnToState: 'stance',
+  },
+  {
     id: 'knockdown',
     state: 'knockdown',
     label: 'KO & Recovery',
@@ -147,9 +157,18 @@ export function resetWrestlerModelRegistryForTest(): void {
   registry.clear();
 }
 
-// Register the verified rigged John Cena FBX under a non-destructive demo/custom key.
-// Once textured GLB exports for CM Punk (raw_punk) or Cena are produced via Blender/Mixamo,
-// register them here without modifying Arena3DStage.tsx.
+// Register the verified rigged John Cena FBX (65-bone Mixamo skeleton, currently untextured grey)
+// for normal live gameplay under his seeded RAW wrestler ID (`raw_cena`) as well as the legacy
+// sandbox key (`demo_john_cena_fbx`). Additional rigged wrestlers can be registered here without
+// modifying Arena3DStage.tsx.
+registerWrestlerModel({
+  wrestlerId: 'raw_cena',
+  displayName: 'John Cena',
+  modelUrl: '/models/characters/john_cena_mixamo_rigged.fbx',
+  format: 'fbx',
+  targetHeightMeters: 1.94,
+  hipsBoneName: 'mixamorigHips',
+});
 registerWrestlerModel({
   wrestlerId: 'demo_john_cena_fbx',
   displayName: 'John Cena (Mixamo FBX)',

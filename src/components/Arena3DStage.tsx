@@ -538,6 +538,28 @@ export function Arena3DStage({
       }
       updateRefereeRig(refereeRig, dynamicFrame.referee, elapsed, poseDt);
 
+      (window as any).__BOOKER_3D_DIAG__ = {
+        spotLabel: dynamicFrame.spotLabel,
+        spotTag: dynamicFrame.spotTag,
+        riggedActors: Array.from(riggedActors.values()).map((ra) => {
+          const snap = ra.controller.getSnapshot();
+          return {
+            wrestlerId: ra.wrestlerId,
+            displayName: ra.spec.displayName,
+            boneCount: ra.boneCount,
+            skinnedMeshCount: ra.skinnedMeshCount,
+            hasTextures: ra.hasTextures,
+            activeState: snap.activeState,
+            activeClipId: snap.activeClipId,
+            registeredClipIds: snap.registeredClipIds,
+            y: Number(ra.root.position.y.toFixed(3)),
+            x: Number(ra.root.position.x.toFixed(3)),
+            z: Number(ra.root.position.z.toFixed(3)),
+          };
+        }),
+        proceduralActorIds: Array.from(rigs.keys()),
+      };
+
       arenaWorld.update(
         dt,
         elapsed,
@@ -636,6 +658,7 @@ export function Arena3DStage({
       outputPass?.dispose();
       composer?.dispose();
       renderer.dispose();
+      delete (window as any).__BOOKER_3D_DIAG__;
     };
   }, []);
 
