@@ -1255,3 +1255,49 @@ test('calendar rolls over year after week 52 and applies wrestler aging and prog
   // Free agents age too for save consistency
   assert.equal(nextState.freeAgents[0].age, base.freeAgents[0].age + 1);
 });
+
+test('expired contracts move wrestlers to free agency without duplicates and honor renewals', () => {
+  const base = createInitialState('wwe_raw');
+  const expiring = base.roster.find((w) => w.id === 'raw_drew')!; // holds briefcase + in s_punk_drew
+  const renewed = base.roster.find((w) => w.id === 'raw_sheamus')!;
+
+  // Set both to 1 week remaining, then renew Sheamus before the show
+  const preState = {
+    ...base,
+    roster: base.roster.map((w) =>
+      w.id === expiring.id || w.id === renewed.id
+        ? { ...w, contract: { ...w.contract, weeksRemaining: 1 } }
+        : w
+    ),
+  };
+  const renewRes = negotiateContract(preState, renewed.id, renewed.askingWage, 20);
+  assert.equal(renewRes.ok, true);
+
+  const { nextState } = applyShowResults(renewRes.state, [], () => 0.99);
+
+  // Drew expired -> moved to freeAgents exactly once, removed from roster, refs cleaned
+  assert.equal(nextState.roster.some((w) => w.id === expiring.id), false);
+  const faMatches = nextState.freeAgents.filter((w) => w.id === expiring.id);
+  assert.equal(faMatches.length, 1, 'Expired wrestler must appear in freeAgents exactly once');
+  assert.equal(faMatches[0].contract.weeksRemaining, 0);
+  assert.equal(faMatches[0].contract.exclusive, false);
+  assert.equal(nextState.briefcases?.some((b) => b.holderId === expiring.id), false);
+  assert.equal(
+    nextState.storylines.find((s) => s.id === 's_punk_drew')?.participantIds.includes(expiring.id),
+    false
+  );
+  assert.ok(
+    nextState.inbox.some((m) => m.id === `expired_${preState.week}_${expiring.id}`),
+    'Contract expiry should log an inbox notification'
+  );
+
+  // Renewed Sheamus stayed on roster with 19 weeks remaining
+  const sheamusAfter = nextState.roster.find((w) => w.id === renewed.id);
+  assert.ok(sheamusAfter, 'Renewed wrestler must remain on roster');
+  assert.equal(sheamusAfter.contract.weeksRemaining, 19);
+
+  // Running another show must NOT duplicate Drew in freeAgents
+  const { nextState: week2State } = applyShowResults(nextState, [], () => 0.99);
+  assert.equal(week2State.freeAgents.filter((w) => w.id === expiring.id).length, 1);
+});
+
