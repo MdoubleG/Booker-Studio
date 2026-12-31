@@ -992,3 +992,44 @@ test('starter RAW inbox options execute effects and all inbox cash mutations log
   assert.equal(brokeShirt.balance, 1000);
   assert.equal(brokeShirt.fanBase, broke.fanBase);
 });
+
+test('releaseWrestler cleans up storylines, factions, and briefcases without dangling references', () => {
+  const raw = createInitialState('wwe_raw');
+  // raw_drew holds Men's MITB briefcase AND is in s_punk_drew (2-person storyline)
+  assert.equal(raw.briefcases?.find((b) => b.holderId === 'raw_drew')?.id, 'mitb_raw_men');
+  const resDrew = releaseWrestler(raw, 'raw_drew');
+  assert.equal(resDrew.ok, true);
+  assert.equal(
+    resDrew.state.briefcases?.some((b) => b.holderId === 'raw_drew'),
+    false,
+    'Released wrestler must vacate held briefcase'
+  );
+  const punkStory = resDrew.state.storylines.find((s) => s.id === 's_punk_drew')!;
+  assert.equal(punkStory.participantIds.includes('raw_drew'), false);
+  assert.equal(punkStory.active, false, '2-person storyline should deactivate when one wrestler is released');
+
+  // Releasing a faction leader (raw_dom or non-champ leader): use raw_dom in Judgment Day and test a 2-person team
+  const sd = createInitialState('wwe_sd');
+  // raw_finn holds a tag title so cannot be released; test 2-person faction in RAW (Imperium: gunther/kaiser — gunther is champ, kaiser is not)
+  const resKaiser = releaseWrestler(resDrew.state, 'raw_kaiser');
+  assert.equal(resKaiser.ok, true);
+  const imperium = resKaiser.state.factions?.find((f) => f.id === 'fac_imperium')!;
+  assert.equal(imperium.memberIds.includes('raw_kaiser'), false);
+  assert.equal(imperium.active, false, '2-person faction should deactivate when a member is released');
+
+  // Releasing a non-champion leader reassigns leaderId
+  const customLeaderState = {
+    ...sd,
+    factions: (sd.factions ?? []).map((f) =>
+      f.id === 'fac_new_bloodline' ? { ...f, leaderId: 'sd_solo' } : f
+    ),
+  };
+  const resSolo = releaseWrestler(customLeaderState, 'sd_solo');
+  assert.equal(resSolo.ok, true);
+  const bloodline = resSolo.state.factions?.find((f) => f.id === 'fac_new_bloodline')!;
+  assert.equal(bloodline.memberIds.includes('sd_solo'), false);
+  assert.notEqual(bloodline.leaderId, 'sd_solo');
+  assert.ok(bloodline.leaderId && bloodline.memberIds.includes(bloodline.leaderId));
+  assert.equal(bloodline.active, true, '3-person faction should stay active with 2 remaining members');
+});
+
