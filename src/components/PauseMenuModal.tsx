@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Home, Play, RotateCcw, Save, X } from 'lucide-react';
 import { GameSettings } from '../game/types';
 
@@ -40,6 +41,12 @@ export function PauseMenuModal({
   onReturnTitle,
   onResetCareer,
 }: PauseMenuModalProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    if (!open) setConfirmReset(false);
+  }, [open]);
+
   if (!open) return null;
 
   return (
@@ -159,11 +166,22 @@ export function PauseMenuModal({
             </button>
             <button
               type="button"
-              onClick={onResetCareer}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-brand-raised border border-[#4A262B] text-[#E06C78] text-sm font-medium hover:bg-[#2A1518] transition-colors cursor-pointer"
+              onClick={() => {
+                if (!confirmReset) {
+                  setConfirmReset(true);
+                  return;
+                }
+                setConfirmReset(false);
+                onResetCareer();
+              }}
+              className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border text-sm font-medium transition-colors cursor-pointer ${
+                confirmReset
+                  ? 'bg-[#6B1520] border-[#E06C78] text-white'
+                  : 'bg-brand-raised border-[#4A262B] text-[#E06C78] hover:bg-[#2A1518]'
+              }`}
             >
               <RotateCcw className="h-4 w-4" />
-              Restart Promotion from Week 1
+              {confirmReset ? 'Confirm Reset (Erases Current Save)' : 'Restart Promotion from Week 1'}
             </button>
           </div>
         </div>

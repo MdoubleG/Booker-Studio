@@ -87,8 +87,14 @@ export function ChampionshipsView({
               const targetChamp = state.championships.find((c) =>
                 box.division === 'women' ? c.division === 'women' : c.division === 'world'
               );
+              const isExpired = state.week > box.expiresWeek;
               const canSchedule = Boolean(
-                holder && targetChamp && !targetChamp.holderIds.includes(holder.id) && onScheduleCashIn
+                holder &&
+                  !holder.injury &&
+                  !isExpired &&
+                  targetChamp &&
+                  !targetChamp.holderIds.includes(holder.id) &&
+                  onScheduleCashIn
               );
               return (
                 <div
