@@ -534,6 +534,10 @@ export default function App() {
               onScheduleCashIn={(caseId) => {
                 const box = (gameState.briefcases ?? []).find((b) => b.id === caseId);
                 if (!box || !box.holderId) return;
+                if (gameState.week > box.expiresWeek) {
+                  notify(`This ${box.label} has expired and can no longer be cashed in.`);
+                  return;
+                }
                 const holder = gameState.roster.find((w) => w.id === box.holderId);
                 const targetChamp = gameState.championships.find((c) =>
                   box.division === 'women' ? c.division === 'women' : c.division === 'world'

@@ -1301,3 +1301,68 @@ test('expired contracts move wrestlers to free agency without duplicates and hon
   assert.equal(week2State.freeAgents.filter((w) => w.id === expiring.id).length, 1);
 });
 
+test('MITB briefcases expire after expiresWeek and cannot be cashed in once expired', () => {
+  const base = createInitialState('wwe_raw');
+  const titleSeg: SegmentResult = {
+    segmentId: 'seg_world_title',
+    title: 'World Heavyweight Title',
+    type: 'match',
+    matchType: 'singles',
+    participantIds: ['raw_gunther', 'raw_seth'],
+    winnerIds: ['raw_gunther'],
+    championshipId: 'c_raw_world',
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 16,
+    actualMinutes: 16,
+    rating: 4.0,
+    crowdHeatEnd: 85,
+    heatCurve: [65, 75, 85],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent: true,
+  };
+
+  // Before expiry (week 1 <= expiresWeek 40): cash-in is allowed
+  const activeBriefcases = base.briefcases!;
+  assert.ok(canCashInOnSegment(titleSeg, activeBriefcases, base.championships, base.roster, 40));
+
+  // After expiry (week 41 > expiresWeek 40): cash-in must be blocked
+  assert.equal(
+    canCashInOnSegment(titleSeg, activeBriefcases, base.championships, base.roster, 41),
+    null,
+    'Expired briefcase must not be eligible for cash-in'
+  );
+
+  // Applying a show on week 40 advances into week 41 and automatically vacates the expired briefcase
+  const week40State = {
+    ...base,
+    week: 40,
+    calendar: [
+      ...base.calendar,
+      {
+        week: 40,
+        name: 'Deadline RAW',
+        tier: 'tv' as const,
+        venue: 'MSG',
+        city: 'New York, NY',
+        capacity: 18500,
+        targetMinutes: 90,
+        completed: false,
+      },
+    ],
+  };
+  const { nextState, showResult } = applyShowResults(week40State, [titleSeg], () => 0.99);
+  assert.equal(
+    nextState.briefcases?.find((b) => b.id === 'mitb_raw_men')?.holderId,
+    null,
+    'Briefcase must be vacated once nextWeek exceeds expiresWeek'
+  );
+  assert.ok(
+    showResult.newsBullets.some((n) => /expired/i.test(n) && /briefcase/i.test(n)),
+    'Briefcase expiry should emit a news bullet'
+  );
+});

@@ -389,7 +389,8 @@ export function canCashInOnSegment(
   seg: SegmentResult,
   briefcases: MoneyInTheBankCase[] | undefined,
   championships: Championship[],
-  roster: Wrestler[]
+  roster: Wrestler[],
+  currentWeek?: number
 ): { caseItem: MoneyInTheBankCase; championship: Championship; holder: Wrestler; champion: Wrestler | null } | null {
   if (seg.type !== 'match' || seg.isCashIn || !seg.championshipId || !briefcases || briefcases.length === 0) {
     return null;
@@ -398,7 +399,12 @@ export function canCashInOnSegment(
   if (!champ || (champ.division !== 'world' && champ.division !== 'women')) return null;
 
   const targetDiv: 'men' | 'women' = champ.division === 'women' ? 'women' : 'men';
-  const caseItem = briefcases.find((b) => b.division === targetDiv && Boolean(b.holderId));
+  const caseItem = briefcases.find(
+    (b) =>
+      b.division === targetDiv &&
+      Boolean(b.holderId) &&
+      (currentWeek === undefined || currentWeek <= b.expiresWeek)
+  );
   if (!caseItem || !caseItem.holderId) return null;
 
   const holder = roster.find((w) => w.id === caseItem.holderId);

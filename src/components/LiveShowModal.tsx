@@ -275,7 +275,13 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
     setCompletedSegments(nextCompleted);
 
     // Check if an unspent Money in the Bank / Gauntlet contract can cash in right now
-    const cashIn = canCashInOnSegment(res, state.briefcases, state.championships, state.roster);
+    const cashIn = canCashInOnSegment(
+      res,
+      state.briefcases,
+      state.championships,
+      state.roster,
+      state.week
+    );
     const alreadyCashedTonight =
       cashIn &&
       nextCompleted.some((done) => done.isCashIn && done.participantIds.includes(cashIn.holder.id));

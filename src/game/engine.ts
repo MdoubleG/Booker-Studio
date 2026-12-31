@@ -1295,6 +1295,26 @@ export function applyShowResults(
   const rolledNewYear = nextWeek > 1 && (nextWeek - 1) % 52 === 0;
   const nextYear = rolledNewYear ? state.year + 1 : state.year;
 
+  // Enforce Money in the Bank briefcase expiration once nextWeek passes expiresWeek
+  briefcases = briefcases.map((b) => {
+    if (!b.holderId || nextWeek <= b.expiresWeek) return b;
+    const formerHolder = roster.find((w) => w.id === b.holderId)?.name ?? 'Former holder';
+    newsBullets.push(`${formerHolder}'s ${b.label} expired uncashed and is now vacant.`);
+    newInbox.push({
+      id: `mitb_exp_${nextWeek}_${b.id}`,
+      week: nextWeek,
+      sender: 'Championship Committee',
+      role: 'Title Operations',
+      subject: `Briefcase Expired: ${b.label}`,
+      body: `${formerHolder} failed to cash in the ${b.label} before Week ${b.expiresWeek}. The contract is now expired and vacant.`,
+      category: 'talent',
+      read: false,
+      resolved: true,
+      relatedWrestlerId: b.holderId,
+    });
+    return { ...b, holderId: null };
+  });
+
   const ageAndProgressWrestler = (w: Wrestler): Wrestler => {
     const nextAge = w.age + 1;
     const attrs = { ...w.attributes };
