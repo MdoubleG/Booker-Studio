@@ -35,20 +35,21 @@ test('mapPoseToAnimState maps wrestling poses to reusable controller semantic st
   assert.equal(mapPoseToAnimState('victory_belt'), 'victory');
 });
 
-test('mapPoseToAnimSelection assigns distinct Mixamo clips to boxing, front kick, roundhouse, react, knockdown, recovery, and victory', () => {
+test('mapPoseToAnimSelection assigns distinct Mixamo clips to boxing, hook, front kick, roundhouse, grapple, react, knockdown, recovery, taunt, and victory', () => {
   assert.equal(mapPoseToAnimSelection('idle').preferredClipId, 'idle');
   assert.equal(mapPoseToAnimSelection('ready_stance').preferredClipId, 'stance');
+  assert.equal(mapPoseToAnimSelection('lockup').preferredClipId, 'grapple_lockup');
   assert.equal(mapPoseToAnimSelection('irish_whip_run').preferredClipId, 'move');
   assert.equal(mapPoseToAnimSelection('strike_hit').preferredClipId, 'strike_boxing');
-  assert.equal(mapPoseToAnimSelection('clothesline').preferredClipId, 'strike_boxing');
+  assert.equal(mapPoseToAnimSelection('clothesline').preferredClipId, 'strike_hook');
   assert.equal(mapPoseToAnimSelection('spear_lunge').preferredClipId, 'strike_front_kick');
   assert.equal(mapPoseToAnimSelection('suplex_slam').preferredClipId, 'strike_front_kick');
   assert.equal(mapPoseToAnimSelection('superkick').preferredClipId, 'strike_roundhouse');
   assert.equal(mapPoseToAnimSelection('stagger_hit').preferredClipId, 'react');
   assert.equal(mapPoseToAnimSelection('mat_sell').preferredClipId, 'knockdown');
   assert.equal(mapPoseToAnimSelection('kickout').preferredClipId, 'recovery');
+  assert.equal(mapPoseToAnimSelection('taunt').preferredClipId, 'taunt');
   assert.equal(mapPoseToAnimSelection('victory_belt').preferredClipId, 'victory');
-  assert.equal(mapPoseToAnimSelection('taunt').preferredClipId, 'victory');
 });
 
 test('coordinateMatchActors prevents wrestler overlap and preserves tighter grapple spacing', () => {
