@@ -213,6 +213,11 @@ export default function App() {
     );
   }
 
+  const showDevTools = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('dev') === '1';
+  }, []);
+
   if (screen === 'title') {
     return (
       <TitleScreen
@@ -222,7 +227,7 @@ export default function App() {
         savedWeek={savedSnapshot?.week}
         onStartNew={handleStartNew}
         onContinue={handleContinue}
-        onOpenCenaTest={() => setScreen('cena_test')}
+        onOpenCenaTest={showDevTools ? () => setScreen('cena_test') : undefined}
       />
     );
   }
@@ -286,7 +291,7 @@ export default function App() {
             {gameState.promotion.name}
           </div>
           <div className="text-[11px] text-brand-dim font-mono-num">
-            Week {gameState.week} · {formatWeekDate(gameState.week, gameState.year)}
+            Week {gameState.week} · {formatWeekDate(gameState.week, gameState.year)}, {gameState.year}
           </div>
           <button
             type="button"
@@ -697,10 +702,14 @@ export default function App() {
         }}
         onResume={() => setPauseOpen(false)}
         onSave={() => {
-          saveGameToStorage(gameState);
-          setSavedSnapshot(gameState);
-          setPauseOpen(false);
-          notify('Career saved to browser storage.');
+          const saved = saveGameToStorage(gameState);
+          if (saved) {
+            setSavedSnapshot(gameState);
+            setPauseOpen(false);
+            notify('Career saved to browser storage.');
+          } else {
+            notify('Could not save career — browser storage may be full or restricted.');
+          }
         }}
         onReturnTitle={() => {
           setPauseOpen(false);

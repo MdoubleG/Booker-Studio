@@ -28,10 +28,13 @@ bun install --frozen-lockfile
 | `bun run preview` | Preview the production build locally |
 | `bun run clean` | Remove `dist/` and `server.js` |
 
-## Useful Query Parameters
+## Developer Query Parameters
+
+Normal players start directly at `/` with no query parameters required. The following parameters are reserved for developers and QA:
 
 - `?autostart=1` — Skip the title screen and enter the active career.
 - `?cena_test=1` — Open the standalone John Cena Mixamo FBX rig test sandbox (`src/components/CenaRigTestStage.tsx`).
+- `?dev=1` — Reveal the developer rig-test launcher button on the Title Screen.
 
 ## Project Structure
 

@@ -552,7 +552,7 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
                   {(finalResult.financials.sponsorRevenue ?? 0) > 0 && (
                     <div className="flex justify-between">
                       <dt className="text-brand-muted">Sponsor Objective</dt>
-                      <dd className="text-brand-accent-text">
+                      <dd className="text-[#22A06B]">
                         +{formatMoney(finalResult.financials.sponsorRevenue ?? 0)}
                       </dd>
                     </div>
