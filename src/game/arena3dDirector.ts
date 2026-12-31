@@ -1453,19 +1453,19 @@ export function computeCameraRigTarget(
   switch (preset) {
     case 'hard_cam':
       return {
-        position: { x: driftX * 0.6 + focus.x * 0.25, y: 5.15 + driftY, z: 11.4 },
-        lookAt: { x: focus.x * 0.55, y: focus.y * 0.9, z: focus.z * 0.35 - 0.3 },
-        fov: 39 + choreography.fovPulse * 0.45,
+        position: { x: driftX * 0.55 + focus.x * 0.28, y: 4.1 + driftY, z: 8.8 },
+        lookAt: { x: focus.x * 0.62, y: Math.max(RING_MAT_Y + 0.85, focus.y * 0.94), z: focus.z * 0.45 - 0.15 },
+        fov: 37 + choreography.fovPulse * 0.45,
       };
     case 'ringside':
       return {
         position: {
-          x: 6.4 + Math.sin(timeSec * 0.5) * 0.85,
-          y: 3.15 + driftY,
-          z: 6.2,
+          x: 5.3 + Math.sin(timeSec * 0.5) * 0.7,
+          y: 2.85 + driftY,
+          z: 4.9,
         },
-        lookAt: { x: focus.x * 0.72, y: Math.max(RING_MAT_Y + 0.8, focus.y * 0.95), z: focus.z * 0.7 },
-        fov: 42 + choreography.fovPulse * 0.5,
+        lookAt: { x: focus.x * 0.78, y: Math.max(RING_MAT_Y + 0.85, focus.y * 0.96), z: focus.z * 0.72 },
+        fov: 40 + choreography.fovPulse * 0.5,
       };
     case 'ramp':
       return {
@@ -1475,15 +1475,15 @@ export function computeCameraRigTarget(
       };
     case 'corner':
       return {
-        position: { x: -4.85, y: 3.6 + driftY, z: 4.95 },
-        lookAt: { x: focus.x * 0.8, y: focus.y + 0.25, z: focus.z * 0.8 },
-        fov: 37 + choreography.fovPulse * 0.55,
+        position: { x: -4.15, y: 3.15 + driftY, z: 4.2 },
+        lookAt: { x: focus.x * 0.82, y: focus.y + 0.25, z: focus.z * 0.82 },
+        fov: 36 + choreography.fovPulse * 0.55,
       };
     case 'overhead':
       return {
-        position: { x: driftX * 1.1, y: 11.8, z: 6.4 },
+        position: { x: driftX * 1.1, y: 11.2, z: 5.8 },
         lookAt: { x: focus.x * 0.3, y: RING_MAT_Y + 0.5, z: -0.3 },
-        fov: 44,
+        fov: 42,
       };
   }
 }

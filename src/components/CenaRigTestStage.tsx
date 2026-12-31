@@ -34,11 +34,17 @@ import {
   RING_SAFE_HALF_EXTENT,
   RootMotionMode,
 } from '../game/mixamoClipAdapter';
+import { detectSoftwareWebGL } from '../game/webglUtils';
+import {
+  WrestlerAnimationController,
+  WrestlerAnimState,
+} from '../game/wrestlerAnimationController';
 import { ArenaWorld, createArenaWorld } from './arena3d/arenaProps';
 import { createContactShadowTexture, TitantronRenderer } from './arena3d/arenaTextures';
 
 export type TestClipId =
   | 'stance'
+  | 'shadow_boxing'
   | 'boxing'
   | 'front_kick'
   | 'roundhouse_kick'
@@ -50,6 +56,7 @@ type TestCameraPreset = 'hard_cam' | 'ringside' | 'corner' | 'overhead' | 'close
 
 interface ClipConfig {
   id: TestClipId;
+  animState: WrestlerAnimState;
   label: string;
   sourceUrl: string;
   sourceClipIndex: number;
@@ -59,21 +66,34 @@ interface ClipConfig {
   sequenceDurationSec: number;
 }
 
-const TARGET_CENA_HEIGHT = 1.88;
+const TARGET_CENA_HEIGHT = 1.94;
 
 const CLIP_CONFIGS: ClipConfig[] = [
   {
     id: 'stance',
-    label: 'Fighting Stance',
-    sourceUrl: '/models/animations/BigFrontKick_mixamo.fbx',
+    animState: 'stance',
+    label: 'Fighting Idle',
+    sourceUrl: '/models/animations/FightingIdle_mixamo.fbx',
     sourceClipIndex: 0,
-    trimStartSec: 0.75,
-    trimEndSec: 2.55,
+    trimStartSec: 0.45,
+    trimEndSec: 12.0,
     loop: true,
-    sequenceDurationSec: 2.4,
+    sequenceDurationSec: 3.4,
+  },
+  {
+    id: 'shadow_boxing',
+    animState: 'move',
+    label: 'Shadow Boxing',
+    sourceUrl: '/models/animations/ShadowBoxing_mixamo.fbx',
+    sourceClipIndex: 0,
+    trimStartSec: 0.45,
+    trimEndSec: 12.0,
+    loop: true,
+    sequenceDurationSec: 3.8,
   },
   {
     id: 'boxing',
+    animState: 'strike',
     label: 'Boxing',
     sourceUrl: '/models/animations/Boxing_mixamo.fbx',
     sourceClipIndex: 0,
@@ -83,6 +103,7 @@ const CLIP_CONFIGS: ClipConfig[] = [
   },
   {
     id: 'front_kick',
+    animState: 'strike',
     label: 'Big Front Kick',
     sourceUrl: '/models/animations/BigFrontKick_mixamo.fbx',
     sourceClipIndex: 0,
@@ -93,6 +114,7 @@ const CLIP_CONFIGS: ClipConfig[] = [
   },
   {
     id: 'roundhouse_kick',
+    animState: 'strike',
     label: 'Roundhouse Kick',
     sourceUrl: '/models/animations/RoundHouseKick_mixamo.fbx',
     sourceClipIndex: 0,
@@ -103,6 +125,7 @@ const CLIP_CONFIGS: ClipConfig[] = [
   },
   {
     id: 'ko_loser',
+    animState: 'knockdown',
     label: 'KO & Recovery',
     sourceUrl: '/models/animations/KnockOut_Loser_mixamo.fbx',
     sourceClipIndex: 0,
@@ -113,6 +136,7 @@ const CLIP_CONFIGS: ClipConfig[] = [
   },
   {
     id: 'ko_winner',
+    animState: 'victory',
     label: 'KO Winner',
     sourceUrl: '/models/animations/KnockOut_Winner_mixamo.fbx',
     sourceClipIndex: 0,
@@ -122,6 +146,7 @@ const CLIP_CONFIGS: ClipConfig[] = [
   },
   {
     id: 'neutral',
+    animState: 'idle',
     label: 'Bind Pose',
     sourceUrl: '/models/characters/john_cena_mixamo_rigged.fbx',
     sourceClipIndex: 0,
@@ -131,37 +156,24 @@ const CLIP_CONFIGS: ClipConfig[] = [
   },
 ];
 
+// Tighter broadcast-style camera framing so the wrestler fills the frame clearly
 const CAMERA_PRESETS: Record<TestCameraPreset, { label: string; pos: [number, number, number]; target: [number, number, number]; fov: number }> = {
-  hard_cam: { label: 'Hard', pos: [0, 3.15, 7.6], target: [0, RING_MAT_Y + 0.92, 0], fov: 39 },
-  ringside: { label: 'Ringside', pos: [5.4, 2.45, 2.1], target: [0, RING_MAT_Y + 0.92, 0], fov: 40 },
-  corner: { label: 'Corner', pos: [-4.9, 3.25, 2.6], target: [0, RING_MAT_Y + 0.92, 0], fov: 38 },
-  overhead: { label: 'Overhead', pos: [0, 8.6, 4.6], target: [0, RING_MAT_Y + 0.5, 0], fov: 42 },
-  closeup: { label: 'Close-Up', pos: [1.3, RING_MAT_Y + 1.25, 2.85], target: [0, RING_MAT_Y + 0.95, 0], fov: 36 },
+  hard_cam: { label: 'Hard', pos: [0, 2.55, 5.2], target: [0, RING_MAT_Y + 0.98, 0], fov: 35 },
+  ringside: { label: 'Ringside', pos: [3.8, 2.15, 1.55], target: [0, RING_MAT_Y + 0.98, 0], fov: 36 },
+  corner: { label: 'Corner', pos: [-3.6, 2.5, 2.1], target: [0, RING_MAT_Y + 0.98, 0], fov: 35 },
+  overhead: { label: 'Overhead', pos: [0, 7.6, 4.1], target: [0, RING_MAT_Y + 0.55, 0], fov: 40 },
+  closeup: { label: 'Close-Up', pos: [0.95, RING_MAT_Y + 1.25, 2.2], target: [0, RING_MAT_Y + 1.02, 0], fov: 34 },
 };
 
 const SEQUENCE_ORDER: TestClipId[] = [
   'stance',
+  'shadow_boxing',
   'boxing',
   'front_kick',
   'roundhouse_kick',
   'ko_loser',
   'ko_winner',
 ];
-
-function detectSoftwareWebGL(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) ?? '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
 
 interface TelemetryState {
   activeClipId: TestClipId;
@@ -353,10 +365,17 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
     );
     scene.add(arenaWorld.root);
 
-    // Subtle key fill on front so untextured gray Cena reads clearly inside the ring
-    const frontFill = new THREE.DirectionalLight('#DCE7FF', 1.15);
-    frontFill.position.set(-2.5, 4.8, 6.2);
-    scene.add(frontFill);
+    // Televised 3-point lighting rig for crisp silhouette & surface definition on rigged fighters
+    const frontKey = new THREE.DirectionalLight('#FFF7EA', 1.45);
+    frontKey.position.set(-2.2, 5.2, 5.8);
+    scene.add(frontKey);
+
+    const rimLight = new THREE.DirectionalLight('#7EB8FF', 1.05);
+    rimLight.position.set(2.8, 4.2, -4.6);
+    scene.add(rimLight);
+
+    const bounceFill = new THREE.HemisphereLight('#D8E6FF', '#2C1B22', 0.48);
+    scene.add(bounceFill);
 
     // Soft contact shadow disc on the ring mat beneath John Cena
     const shadowGeo = new THREE.PlaneGeometry(1.15, 1.15);
@@ -412,14 +431,13 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
     let actorRoot: THREE.Group | null = null;
     let skelHelper: THREE.SkeletonHelper | null = null;
     let mixer: THREE.AnimationMixer | null = null;
+    let animController: WrestlerAnimationController | null = null;
     let floorProbes: BoneFloorProbe[] = [];
     let charHeight = 5.435;
     let charDiag: AssetDiagnosticInfo | null = null;
 
     const rawSources = new Map<string, { clip: THREE.AnimationClip; rigHeight: number }>();
     const adaptedCache = new Map<string, THREE.AnimationClip>();
-    let currentAction: THREE.AnimationAction | null = null;
-    let prevFadeAction: THREE.AnimationAction | null = null;
     let currentClipKey = '';
     let lastAppliedClipId: TestClipId = 'stance';
     let lastScrubSeq = -1;
@@ -432,7 +450,7 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
       fullMode: boolean,
       crossfadeSec: number
     ) => {
-      if (!mixer || !actorRoot) return;
+      if (!animController || !actorRoot) return;
       const cfg = CLIP_CONFIGS.find((c) => c.id === clipId) ?? CLIP_CONFIGS[0];
       const src = rawSources.get(cfg.sourceUrl);
       if (!src) return;
@@ -457,31 +475,18 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
         adaptedCache.set(cacheKey, adaptedClip);
       }
 
-      const nextAction = mixer.clipAction(adaptedClip);
-      if (prevFadeAction && prevFadeAction !== currentAction && prevFadeAction !== nextAction) {
-        prevFadeAction.stop();
-      }
-
-      if (crossfadeSec <= 0 || !currentAction || currentAction === nextAction) {
-        mixer.stopAllAction();
-        prevFadeAction = null;
-      } else {
-        prevFadeAction = currentAction;
-      }
-
-      nextAction.loop = cfg.loop ? THREE.LoopRepeat : THREE.LoopOnce;
-      nextAction.clampWhenFinished = !cfg.loop;
-      nextAction.reset();
-      nextAction.enabled = true;
-      nextAction.setEffectiveTimeScale(1);
-      nextAction.setEffectiveWeight(1);
-      nextAction.play();
-
-      if (currentAction && currentAction !== nextAction && crossfadeSec > 0) {
-        currentAction.crossFadeTo(nextAction, crossfadeSec, true);
-      }
-
-      currentAction = nextAction;
+      animController.registerClip({
+        id: cacheKey,
+        state: cfg.animState,
+        label: cfg.label,
+        clip: adaptedClip,
+        loop: cfg.loop,
+      });
+      animController.playClip(cacheKey, {
+        crossfadeSec,
+        loop: cfg.loop,
+        forceRestart: true,
+      });
       currentClipKey = cacheKey;
     };
 
@@ -542,6 +547,7 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
 
         floorProbes = collectFloorProbes(actorRoot);
         mixer = new THREE.AnimationMixer(cenaFbx);
+        animController = new WrestlerAnimationController(mixer);
 
         for (const [url, obj] of loaded.entries()) {
           obj.updateMatrixWorld(true);
@@ -644,31 +650,20 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
 
       // Detect clip / rootMotion / fullClipMode change
       const desiredKey = `${ctrl.activeClipId}|${ctrl.rootMotionMode}|${ctrl.fullClipMode}`;
-      if (mixer && desiredKey !== currentClipKey) {
+      if (animController && desiredKey !== currentClipKey) {
         const useFade = ctrl.activeClipId !== lastAppliedClipId && ctrl.isPlaying ? 0.28 : 0;
         lastAppliedClipId = ctrl.activeClipId;
         buildAndPlayClip(ctrl.activeClipId, ctrl.rootMotionMode, ctrl.fullClipMode, useFade);
       }
 
-      // Apply timeline scrub or advance AnimationMixer
-      if (mixer && currentAction) {
+      // Apply timeline scrub or advance reusable WrestlerAnimationController
+      if (animController) {
         if (ctrl.scrubRequest && ctrl.scrubRequest.seq !== lastScrubSeq) {
           lastScrubSeq = ctrl.scrubRequest.seq;
-          const targetTime = Math.max(
-            0,
-            Math.min(ctrl.scrubRequest.time, currentAction.getClip().duration)
-          );
-          mixer.stopAllAction();
-          prevFadeAction = null;
-          currentAction.reset();
-          currentAction.enabled = true;
-          currentAction.setEffectiveTimeScale(1);
-          currentAction.setEffectiveWeight(1);
-          currentAction.play();
-          currentAction.time = targetTime;
-          mixer.update(0);
+          animController.seekTo(ctrl.scrubRequest.time);
         } else if (ctrl.isPlaying) {
-          mixer.update(dt * ctrl.speed);
+          animController.setTimeScale(ctrl.speed);
+          animController.update(dt);
         }
       }
 
@@ -751,8 +746,9 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
       telemetryTimer += rawDt;
       if (telemetryTimer >= 0.12) {
         telemetryTimer = 0;
-        const clipTime = currentAction ? currentAction.time : 0;
-        const clipDuration = currentAction ? currentAction.getClip().duration : 1;
+        const snap = animController?.getSnapshot();
+        const clipTime = snap?.clipTime ?? 0;
+        const clipDuration = snap?.clipDuration && snap.clipDuration > 0 ? snap.clipDuration : 1;
         const metrics: TelemetryState = {
           activeClipId: ctrl.activeClipId,
           clipTime: Number(clipTime.toFixed(2)),
@@ -791,6 +787,7 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
       resizeObserver.disconnect();
       controls.removeEventListener('start', onControlStart);
       controls.dispose();
+      animController?.dispose();
       if (mixer) mixer.stopAllAction();
       shadowGeo.dispose();
       shadowMat.dispose();
@@ -1052,7 +1049,7 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
               </div>
 
               <span className="text-brand-dim truncate">
-                {telemetry.loadStatus} · Untextured Mixamo FBX test (FightingIdle_mixamo.fbx stub skipped; stance uses BigFrontKick guard)
+                {telemetry.loadStatus} · All 7 Mixamo FBX clips active (FightingIdle &amp; ShadowBoxing restored from Git history)
               </span>
             </div>
           </div>
