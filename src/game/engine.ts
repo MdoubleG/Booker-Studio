@@ -1226,6 +1226,56 @@ export function applyShowResults(
   );
 
   const nextWeek = state.week + 1;
+  const rolledNewYear = nextWeek > 1 && (nextWeek - 1) % 52 === 0;
+  const nextYear = rolledNewYear ? state.year + 1 : state.year;
+
+  const ageAndProgressWrestler = (w: Wrestler): Wrestler => {
+    const nextAge = w.age + 1;
+    const attrs = { ...w.attributes };
+    const cap = w.potential ?? 98;
+    const grow = (val: number, delta: number) => clamp(val + delta, 35, Math.min(99, cap));
+    const decline = (val: number, delta: number) => clamp(val - delta, 35, 99);
+
+    if (nextAge <= 28) {
+      attrs.psychology = grow(attrs.psychology, 2);
+      attrs.technical = grow(attrs.technical, 2);
+      attrs.micSkills = grow(attrs.micSkills, 1);
+      attrs.charisma = grow(attrs.charisma, 1);
+      attrs.stamina = grow(attrs.stamina, 1);
+      attrs.safety = grow(attrs.safety, 1);
+    } else if (nextAge <= 34) {
+      attrs.psychology = grow(attrs.psychology, 1);
+      attrs.micSkills = grow(attrs.micSkills, 1);
+    } else if (nextAge <= 39) {
+      attrs.psychology = grow(attrs.psychology, 1);
+      attrs.stamina = decline(attrs.stamina, 1);
+    } else {
+      attrs.stamina = decline(attrs.stamina, 2);
+      attrs.highFlying = decline(attrs.highFlying, 2);
+      attrs.brawling = decline(attrs.brawling, 1);
+    }
+
+    return { ...w, age: nextAge, attributes: attrs };
+  };
+
+  let nextFreeAgents = state.freeAgents;
+  if (rolledNewYear) {
+    roster = roster.map(ageAndProgressWrestler);
+    nextFreeAgents = state.freeAgents.map(ageAndProgressWrestler);
+    newsBullets.push(`New season underway: Welcome to ${nextYear}! Roster ages and attributes updated.`);
+    newInbox.push({
+      id: `new_year_${nextYear}`,
+      week: nextWeek,
+      sender: 'Claire Bennett',
+      role: 'Executive Office',
+      subject: `Season ${nextYear} Begins`,
+      body: `Another 52-week television year is in the books. All roster and free-agent wrestlers have aged one year, with prospects progressing and veterans shifting into peak or decline curves.`,
+      category: 'finance',
+      read: false,
+      resolved: true,
+    });
+  }
+
   if (!nextCalendar.some((c) => c.week >= nextWeek + 4)) {
     const lastWeek = nextCalendar[nextCalendar.length - 1]?.week ?? state.week;
     nextCalendar = [...nextCalendar, ...buildCalendar(state.promotionId, lastWeek + 1, 8)];
@@ -1250,7 +1300,17 @@ export function applyShowResults(
   const currentRivals = state.rivals ?? createInitialRivals(state.promotionId);
   const rivalAggression = state.settings?.rivalAggression ?? 1.0;
   const { nextRivals, headlines: rivalHeadlines } = advanceRivals(currentRivals, state.week, rng, rivalAggression);
+  const seasonHeadlines: IndustryHeadline[] = rolledNewYear
+    ? [
+        {
+          week: nextWeek,
+          promotionShort: 'WIRE',
+          text: `The ${nextYear} wrestling season kicks off across all major promotions.`,
+        },
+      ]
+    : [];
   const nextIndustryNews: IndustryHeadline[] = [
+    ...seasonHeadlines,
     {
       week: state.week,
       promotionShort: state.promotion.shortName,
@@ -1263,6 +1323,7 @@ export function applyShowResults(
   const nextStateBase: GameState = {
     ...state,
     week: nextWeek,
+    year: nextYear,
     balance: nextBalance,
     fanBase: nextFanBase,
     tvRating: metrics.tvRating,
@@ -1273,6 +1334,7 @@ export function applyShowResults(
     prestige: clamp(state.prestige + prestigeDelta, 15, 100),
     boardConfidence: clamp(state.boardConfidence + confidenceDelta, 5, 100),
     roster,
+    freeAgents: nextFreeAgents,
     championships,
     storylines,
     calendar: nextCalendar,
