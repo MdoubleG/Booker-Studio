@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Calendar,
@@ -66,7 +66,10 @@ import { FinancesView } from './components/FinancesView';
 import { InboxView } from './components/InboxView';
 import { LiveShowModal } from './components/LiveShowModal';
 import { PauseMenuModal } from './components/PauseMenuModal';
-import { CenaRigTestStage } from './components/CenaRigTestStage';
+
+const CenaRigTestStage = lazy(() =>
+  import('./components/CenaRigTestStage').then((m) => ({ default: m.CenaRigTestStage }))
+);
 
 type AppScreen = 'title' | 'playing' | 'cena_test';
 
@@ -197,7 +200,17 @@ export default function App() {
   const brandTheme = getBrandTheme(gameState.promotionId);
 
   if (screen === 'cena_test') {
-    return <CenaRigTestStage onExit={() => setScreen('title')} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="h-screen w-screen bg-[#070A10] text-brand-muted flex items-center justify-center text-sm">
+            Loading 3D rig sandbox…
+          </div>
+        }
+      >
+        <CenaRigTestStage onExit={() => setScreen('title')} />
+      </Suspense>
+    );
   }
 
   if (screen === 'title') {
