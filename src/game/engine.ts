@@ -170,7 +170,18 @@ export function validateCard(card: BookedSegment[], state: GameState): Validatio
           message: `"${seg.title}" needs a booked winner.`,
         });
       }
+      const seenInMatch = new Set<string>();
       for (const pid of seg.participantIds) {
+        if (seenInMatch.has(pid)) {
+          const w = state.roster.find((r) => r.id === pid);
+          issues.push({
+            level: 'error',
+            segmentId: seg.id,
+            message: `Duplicate participant: ${w?.name ?? 'A wrestler'} cannot be booked multiple times in "${seg.title}".`,
+          });
+          continue;
+        }
+        seenInMatch.add(pid);
         const count = (matchUsage.get(pid) ?? 0) + 1;
         matchUsage.set(pid, count);
         if (count === 2) {

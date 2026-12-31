@@ -1033,3 +1033,28 @@ test('releaseWrestler cleans up storylines, factions, and briefcases without dan
   assert.equal(bloodline.active, true, '3-person faction should stay active with 2 remaining members');
 });
 
+test('card validation rejects duplicate wrestlers booked in the same match segment', () => {
+  const state = createInitialState('wwe_raw');
+  const punk = state.roster.find((w) => w.id === 'raw_punk')!;
+  const dupCard: BookedSegment[] = [
+    {
+      id: 'dup_1',
+      type: 'match',
+      title: 'Clone Match',
+      participantIds: [punk.id, punk.id],
+      matchType: 'singles',
+      championshipId: null,
+      storylineId: null,
+      winnerIds: [punk.id],
+      finish: 'clean_pin',
+      roadAgentFocus: 'balanced',
+      plannedMinutes: 14,
+      isMainEvent: true,
+    },
+  ];
+  const issues = validateCard(dupCard, state);
+  assert.ok(
+    issues.some((i) => i.level === 'error' && i.segmentId === 'dup_1' && /duplicate/i.test(i.message)),
+    `Expected duplicate participant error, got: ${JSON.stringify(issues)}`
+  );
+});
