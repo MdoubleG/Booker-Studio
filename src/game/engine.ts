@@ -1165,6 +1165,72 @@ export function applyShowResults(
     }
   }
 
+  // Move expired contracts to free agency (preserving minimum 6-wrestler playable roster & avoiding duplicates)
+  let nextFreeAgents = [...state.freeAgents];
+  const departingWrestlers: Wrestler[] = [];
+  const survivingRoster: Wrestler[] = [];
+  for (const w of roster) {
+    if (w.contract.weeksRemaining <= 0 && survivingRoster.length + (roster.length - survivingRoster.length - departingWrestlers.length - 1) >= 6) {
+      departingWrestlers.push(w);
+    } else {
+      survivingRoster.push(w);
+    }
+  }
+  if (departingWrestlers.length > 0) {
+    const departedIds = new Set(departingWrestlers.map((w) => w.id));
+    roster = survivingRoster;
+    for (const departed of departingWrestlers) {
+      if (!nextFreeAgents.some((fa) => fa.id === departed.id)) {
+        nextFreeAgents.unshift({
+          ...departed,
+          contract: { weeklyWage: 0, weeksRemaining: 0, exclusive: false },
+          resting: false,
+        });
+      }
+      newsBullets.push(`${departed.name}'s contract expired and they entered free agency.`);
+      newInbox.push({
+        id: `expired_${state.week}_${departed.id}`,
+        week: state.week + 1,
+        sender: 'Talent Relations',
+        role: 'Contract Department',
+        subject: `Contract Expired: ${departed.name}`,
+        body: `${departed.name}'s deal has expired and they have entered the free-agent pool. You can re-sign them from Scouting.`,
+        category: 'talent',
+        read: false,
+        resolved: true,
+        relatedWrestlerId: departed.id,
+      });
+    }
+    championships = championships.map((c) => {
+      if (!c.holderIds.some((id) => departedIds.has(id))) return c;
+      newsBullets.push(`${c.name} was vacated after a champion departed via contract expiry.`);
+      return { ...c, holderIds: [], defenses: 0 };
+    });
+    storylines = storylines.map((s) => {
+      if (!s.participantIds.some((id) => departedIds.has(id))) return s;
+      const participantIds = s.participantIds.filter((id) => !departedIds.has(id));
+      return {
+        ...s,
+        participantIds,
+        active: participantIds.length >= 2 ? s.active : false,
+      };
+    });
+    factions = factions.map((f) => {
+      if (!f.memberIds.some((id) => departedIds.has(id))) return f;
+      const memberIds = f.memberIds.filter((id) => !departedIds.has(id));
+      return {
+        ...f,
+        memberIds,
+        leaderId: f.leaderId && departedIds.has(f.leaderId) ? memberIds[0] ?? null : f.leaderId,
+        active: memberIds.length >= 2 ? f.active : false,
+      };
+    });
+    briefcases = briefcases.map((b) =>
+      b.holderId && departedIds.has(b.holderId) ? { ...b, holderId: null } : b
+    );
+  }
+
+
   // Evaluate TV Network Deal & Arena Sponsor Objectives
   const dealEval = evaluateWeeklyDeals(state, show, metrics.tvRating, metrics.attendance, finalSegments);
   metrics.financials.sponsorRevenue = dealEval.sponsorBonus;
@@ -1258,10 +1324,9 @@ export function applyShowResults(
     return { ...w, age: nextAge, attributes: attrs };
   };
 
-  let nextFreeAgents = state.freeAgents;
   if (rolledNewYear) {
     roster = roster.map(ageAndProgressWrestler);
-    nextFreeAgents = state.freeAgents.map(ageAndProgressWrestler);
+    nextFreeAgents = nextFreeAgents.map(ageAndProgressWrestler);
     newsBullets.push(`New season underway: Welcome to ${nextYear}! Roster ages and attributes updated.`);
     newInbox.push({
       id: `new_year_${nextYear}`,
