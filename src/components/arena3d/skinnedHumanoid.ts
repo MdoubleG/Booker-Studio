@@ -214,6 +214,28 @@ function createHumanoidBodyAtlas(
         ctx.arc(x + ((i * 47 + 20) % Math.max(24, w - 16)), y + ((i * 37 + 16) % Math.max(24, h - 16)), 5, 0, Math.PI * 2);
         ctx.fill();
       }
+    } else if (build.gearPattern === 'lightning') {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 5;
+      for (let i = 0; i < 3; i++) {
+        const lx = x + w * (0.2 + i * 0.3);
+        ctx.beginPath();
+        ctx.moveTo(lx, y + 6);
+        ctx.lineTo(lx - 12, y + h * 0.45);
+        ctx.lineTo(lx + 10, y + h * 0.52);
+        ctx.lineTo(lx - 6, y + h - 8);
+        ctx.stroke();
+      }
+    } else if (build.gearPattern === 'flames') {
+      ctx.fillStyle = accent;
+      for (let fx = x + 6; fx < x + w - 8; fx += 24) {
+        ctx.beginPath();
+        ctx.moveTo(fx, y + h);
+        ctx.quadraticCurveTo(fx + 6, y + h * 0.38, fx + 12, y + h * 0.25);
+        ctx.quadraticCurveTo(fx + 18, y + h * 0.42, fx + 22, y + h);
+        ctx.closePath();
+        ctx.fill();
+      }
     } else {
       ctx.fillStyle = 'rgba(0,0,0,0.22)';
       for (let i = 0; i < 10; i++) {
@@ -330,12 +352,14 @@ function createHumanoidBodyAtlas(
       }
     }
     // Crisp White/Accent Wrist Tape (V: 0.13..0.24 => Canvas Y: 0.76..0.87)
-    ctx.fillStyle = '#EEF2F8';
-    ctx.fillRect(aX, H * 0.75, aW, H * 0.11);
-    ctx.fillStyle = build.gearAccentHex;
-    ctx.fillRect(aX, H * 0.75, aW, 6);
-    bCtx.fillStyle = '#9F9F9F';
-    bCtx.fillRect(aX, H * 0.75, aW, H * 0.11);
+    if (build.hasWristTape) {
+      ctx.fillStyle = '#EEF2F8';
+      ctx.fillRect(aX, H * 0.75, aW, H * 0.11);
+      ctx.fillStyle = build.gearAccentHex;
+      ctx.fillRect(aX, H * 0.75, aW, 6);
+      bCtx.fillStyle = '#9F9F9F';
+      bCtx.fillRect(aX, H * 0.75, aW, H * 0.11);
+    }
   }
 
   // --- 3. LEGS & BOOTS REGION (U: 374..512 px, V=1 thigh top down to V=0 boot sole) ---
@@ -348,9 +372,14 @@ function createHumanoidBodyAtlas(
     ctx.fillStyle = '#090B0F';
     ctx.fillRect(lX, H * 0.86, lW, H * 0.14);
   } else {
-    // Tights vs bare thighs/shins
+    // Tights vs Shorts / MMA Shorts vs Bare Thighs
     if (build.trunksStyle === 'tights') {
       drawGearFabric(lX, 0, lW, H * 0.68, build.gearPrimaryHex, build.gearAccentHex);
+    } else if (build.trunksStyle === 'shorts' || build.trunksStyle === 'mma_shorts') {
+      const shortsLen = build.trunksStyle === 'shorts' ? H * 0.34 : H * 0.28;
+      drawGearFabric(lX, 0, lW, shortsLen, build.gearPrimaryHex, build.gearAccentHex);
+      ctx.fillStyle = build.gearAccentHex;
+      ctx.fillRect(lX, shortsLen - 6, lW, 6);
     }
 
     // Kneepad (Canvas Y: 0.37..0.52)
@@ -399,6 +428,9 @@ export function createSkinnedBody(
   isReferee: boolean
 ): SkinnedBodyResult {
   const sh = build.shoulderScale;
+  const wb = isReferee ? 1 : (build.waistBulk ?? 1);
+  const musc = isReferee ? 0.6 : (build.muscularity ?? 1);
+  const lb = isReferee ? 1 : (build.limbBulk ?? 1);
 
   // 1. Construct 19-Bone Anatomical Skeleton matching exact rest bind-pose coordinates
   const hips = new THREE.Bone();
@@ -467,7 +499,7 @@ export function createSkinnedBody(
 
   const lHip = new THREE.Bone();
   lHip.name = 'LHip';
-  lHip.position.set(-0.105, -0.04, 0);
+  lHip.position.set(-0.105 * (0.85 + wb * 0.15), -0.04, 0);
   hips.add(lHip);
 
   const lShin = new THREE.Bone();
@@ -482,7 +514,7 @@ export function createSkinnedBody(
 
   const rHip = new THREE.Bone();
   rHip.name = 'RHip';
-  rHip.position.set(0.105, -0.04, 0);
+  rHip.position.set(0.105 * (0.85 + wb * 0.15), -0.04, 0);
   hips.add(rHip);
 
   const rShin = new THREE.Bone();
@@ -534,33 +566,33 @@ export function createSkinnedBody(
     [
       {
         center: [0, 0.84, 0],
-        rx: 0.168,
-        rz: 0.128,
+        rx: 0.168 * wb,
+        rz: 0.128 * wb,
         vUv: 0.04,
         indices: [BONE_INDEX.Hips, 0, 0, 0],
         weights: [1, 0, 0, 0],
       },
       {
         center: [0, 0.94, 0],
-        rx: 0.184,
-        rz: 0.138,
+        rx: 0.184 * wb,
+        rz: 0.138 * wb,
         vUv: 0.22,
         indices: [BONE_INDEX.Hips, BONE_INDEX.Spine, 0, 0],
         weights: [0.85, 0.15, 0, 0],
       },
       {
-        center: [0, 1.07, 0],
-        rx: 0.168,
-        rz: 0.122,
+        center: [0, 1.07, 0.004 * Math.max(0, wb - 1)],
+        rx: 0.168 * wb,
+        rz: 0.122 * (wb * 1.06),
         vUv: 0.39,
         indices: [BONE_INDEX.Spine, BONE_INDEX.Hips, 0, 0],
         weights: [0.75, 0.25, 0, 0],
       },
       {
         center: [0, 1.2, 0.01],
-        rx: 0.195 * (0.9 + sh * 0.1),
-        rz: 0.135,
-        pecBulge: 0.016,
+        rx: 0.195 * (0.86 + sh * 0.14),
+        rz: 0.135 * (0.88 + wb * 0.12),
+        pecBulge: 0.016 * musc,
         vUv: 0.56,
         indices: [BONE_INDEX.Spine, BONE_INDEX.Chest, 0, 0],
         weights: [0.45, 0.55, 0, 0],
@@ -568,8 +600,8 @@ export function createSkinnedBody(
       {
         center: [0, 1.36, 0.015],
         rx: 0.238 * sh,
-        rz: 0.148,
-        pecBulge: isReferee ? 0.01 : 0.026,
+        rz: 0.148 * (0.86 + musc * 0.14),
+        pecBulge: isReferee ? 0.01 : 0.028 * musc,
         vUv: 0.74,
         indices: [BONE_INDEX.Chest, BONE_INDEX.Spine, 0, 0],
         weights: [0.85, 0.15, 0, 0],
@@ -577,23 +609,23 @@ export function createSkinnedBody(
       {
         center: [0, 1.49, 0.005],
         rx: 0.22 * sh,
-        rz: 0.136,
+        rz: 0.136 * (0.9 + musc * 0.1),
         vUv: 0.87,
         indices: [BONE_INDEX.Chest, BONE_INDEX.Neck, 0, 0],
         weights: [0.82, 0.18, 0, 0],
       },
       {
         center: [0, 1.56, 0],
-        rx: 0.078,
-        rz: 0.076,
+        rx: 0.078 * (0.88 + lb * 0.12),
+        rz: 0.076 * (0.88 + lb * 0.12),
         vUv: 0.94,
         indices: [BONE_INDEX.Neck, BONE_INDEX.Chest, 0, 0],
         weights: [0.65, 0.35, 0, 0],
       },
       {
         center: [0, 1.66, 0],
-        rx: 0.066,
-        rz: 0.068,
+        rx: 0.066 * (0.92 + lb * 0.08),
+        rz: 0.068 * (0.92 + lb * 0.08),
         vUv: 0.99,
         indices: [BONE_INDEX.Head, BONE_INDEX.Neck, 0, 0],
         weights: [0.55, 0.45, 0, 0],
@@ -624,8 +656,8 @@ export function createSkinnedBody(
         {
           // Tucked into Chest shoulder socket
           center: [side * 0.175 * sh, 1.49, 0],
-          rx: 0.076,
-          rz: 0.076,
+          rx: 0.076 * lb,
+          rz: 0.076 * lb,
           vUv: 0.99,
           indices: [BONE_INDEX.Chest, shBone, 0, 0],
           weights: [0.65, 0.35, 0, 0],
@@ -633,8 +665,8 @@ export function createSkinnedBody(
         {
           // Deltoid Cap
           center: [sx, 1.49, 0],
-          rx: 0.088,
-          rz: 0.082,
+          rx: 0.088 * lb * (0.9 + musc * 0.1),
+          rz: 0.082 * lb * (0.9 + musc * 0.1),
           vUv: 0.88,
           indices: [upBone, shBone, 0, 0],
           weights: [0.65, 0.35, 0, 0],
@@ -642,8 +674,8 @@ export function createSkinnedBody(
         {
           // Bicep Peak
           center: [sx, 1.37, 0.005],
-          rx: 0.075,
-          rz: 0.076,
+          rx: 0.075 * lb * (0.9 + musc * 0.1),
+          rz: 0.076 * lb * (0.9 + musc * 0.1),
           vUv: 0.68,
           indices: [upBone, 0, 0, 0],
           weights: [1, 0, 0, 0],
@@ -651,8 +683,8 @@ export function createSkinnedBody(
         {
           // Smooth Elbow Blend (70/30 overlap prevents pinching)
           center: [sx, 1.24, 0],
-          rx: 0.056,
-          rz: 0.056,
+          rx: 0.056 * lb,
+          rz: 0.056 * lb,
           vUv: 0.5,
           indices: [upBone, foBone, 0, 0],
           weights: [0.55, 0.45, 0, 0],
@@ -660,8 +692,8 @@ export function createSkinnedBody(
         {
           // Muscular Forearm
           center: [sx, 1.13, 0.006],
-          rx: 0.06,
-          rz: 0.058,
+          rx: 0.06 * lb,
+          rz: 0.058 * lb,
           vUv: 0.34,
           indices: [foBone, upBone, 0, 0],
           weights: [0.88, 0.12, 0, 0],
@@ -669,8 +701,8 @@ export function createSkinnedBody(
         {
           // Taped Wrist
           center: [sx, 1.01, 0.005],
-          rx: 0.044,
-          rz: 0.044,
+          rx: 0.044 * (0.92 + lb * 0.08),
+          rz: 0.044 * (0.92 + lb * 0.08),
           vUv: 0.18,
           indices: [foBone, hdBone, 0, 0],
           weights: [0.65, 0.35, 0, 0],
@@ -678,8 +710,8 @@ export function createSkinnedBody(
         {
           // Clenched Fist Knuckles
           center: [sx, 0.94, 0.015],
-          rx: 0.05,
-          rz: 0.054,
+          rx: 0.05 * (0.9 + lb * 0.1),
+          rz: 0.054 * (0.9 + lb * 0.1),
           vUv: 0.04,
           indices: [hdBone, foBone, 0, 0],
           weights: [0.85, 0.15, 0, 0],
@@ -700,7 +732,7 @@ export function createSkinnedBody(
     const hipBone = side < 0 ? BONE_INDEX.LHip : BONE_INDEX.RHip;
     const shinBone = side < 0 ? BONE_INDEX.LShin : BONE_INDEX.RShin;
     const footBone = side < 0 ? BONE_INDEX.LFoot : BONE_INDEX.RFoot;
-    const lx = side * 0.105;
+    const lx = side * 0.105 * (0.85 + wb * 0.15);
 
     appendLoftedPart(
       positions,
@@ -712,8 +744,8 @@ export function createSkinnedBody(
         {
           // Toe / Forefoot sitting flush on Y = 0.0
           center: [lx, 0.015, 0.06],
-          rx: 0.062,
-          rz: 0.115,
+          rx: 0.062 * (0.92 + lb * 0.08),
+          rz: 0.115 * (0.94 + lb * 0.06),
           vUv: 0.02,
           indices: [footBone, 0, 0, 0],
           weights: [1, 0, 0, 0],
@@ -721,8 +753,8 @@ export function createSkinnedBody(
         {
           // Boot Instep
           center: [lx, 0.075, 0.032],
-          rx: 0.058,
-          rz: 0.088,
+          rx: 0.058 * (0.92 + lb * 0.08),
+          rz: 0.088 * (0.94 + lb * 0.06),
           vUv: 0.09,
           indices: [footBone, shinBone, 0, 0],
           weights: [0.75, 0.25, 0, 0],
@@ -730,8 +762,8 @@ export function createSkinnedBody(
         {
           // Boot Cuff / Ankle
           center: [lx, 0.19, 0.005],
-          rx: 0.058,
-          rz: 0.06,
+          rx: 0.058 * lb,
+          rz: 0.06 * lb,
           vUv: 0.23,
           indices: [shinBone, footBone, 0, 0],
           weights: [0.88, 0.12, 0, 0],
@@ -739,8 +771,8 @@ export function createSkinnedBody(
         {
           // Sculpted Calf Bulge
           center: [lx, 0.34, -0.008],
-          rx: 0.076,
-          rz: 0.078,
+          rx: 0.076 * lb,
+          rz: 0.078 * lb,
           vUv: 0.38,
           indices: [shinBone, 0, 0, 0],
           weights: [1, 0, 0, 0],
@@ -748,8 +780,8 @@ export function createSkinnedBody(
         {
           // Smooth Knee Pad Joint
           center: [lx, 0.49, 0.01],
-          rx: 0.076,
-          rz: 0.078,
+          rx: 0.076 * lb,
+          rz: 0.078 * lb,
           vUv: 0.54,
           indices: [hipBone, shinBone, 0, 0],
           weights: [0.48, 0.52, 0, 0],
@@ -757,8 +789,8 @@ export function createSkinnedBody(
         {
           // Mid Quad Sweep
           center: [lx, 0.68, 0.008],
-          rx: 0.094,
-          rz: 0.096,
+          rx: 0.094 * lb,
+          rz: 0.096 * lb,
           vUv: 0.74,
           indices: [hipBone, 0, 0, 0],
           weights: [1, 0, 0, 0],
@@ -766,8 +798,8 @@ export function createSkinnedBody(
         {
           // Upper Thigh into Hip Socket
           center: [lx, 0.89, 0],
-          rx: 0.102,
-          rz: 0.104,
+          rx: 0.102 * lb,
+          rz: 0.104 * lb,
           vUv: 0.96,
           indices: [hipBone, BONE_INDEX.Hips, 0, 0],
           weights: [0.65, 0.35, 0, 0],

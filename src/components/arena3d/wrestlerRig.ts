@@ -211,16 +211,23 @@ function createFaceCanvasTexture(
 }
 
 export function createWrestlerRig(
-  wrestler: Pick<Wrestler, 'id' | 'name' | 'alignment' | 'style' | 'gender'> | null,
+  wrestler:
+    | (Pick<Wrestler, 'id' | 'name' | 'alignment' | 'style' | 'gender'> &
+        Partial<Pick<Wrestler, 'height' | 'weight' | 'bio'>>)
+    | null,
   contactShadowTex: THREE.Texture,
   options?: { isReferee?: boolean }
 ): WrestlerRig {
   const isRef = Boolean(options?.isReferee) || !wrestler;
   const build: WrestlerBuildSpec = isRef
     ? {
+        archetype: 'technical_wrestler',
         heightScale: 0.96,
         shoulderScale: 0.94,
         torsoWidth: 0.94,
+        waistBulk: 0.96,
+        muscularity: 0.65,
+        limbBulk: 0.94,
         gearPrimaryHex: '#181C24',
         gearAccentHex: '#E8EDF5',
         skinToneHex: '#E2B694',
@@ -228,6 +235,10 @@ export function createWrestlerRig(
         hairStyle: 'short',
         trunksStyle: 'tights',
         hasKneePads: false,
+        hasElbowPads: false,
+        hasArmbands: false,
+        hasKickPads: false,
+        hasWristTape: false,
         hasTattoos: false,
         hasBeard: false,
         gearPattern: 'stripes',
@@ -371,6 +382,14 @@ export function createWrestlerRig(
     );
     maskCrest.position.set(0, 0.19, 0.01);
     headGroup.add(maskCrest);
+    // Sculpted Luchador side wings for dramatic silhouette
+    const wingGeo = trackGeo(geos, new THREE.ConeGeometry(0.042, 0.11, 5));
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(wingGeo, accentMat);
+      wing.position.set(side * 0.14, 0.15, -0.01);
+      wing.rotation.z = -side * 0.72;
+      headGroup.add(wing);
+    }
   } else if (build.hairStyle === 'short') {
     const cap = new THREE.Mesh(
       trackGeo(geos, new THREE.SphereGeometry(0.141, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52)),
@@ -379,6 +398,41 @@ export function createWrestlerRig(
     cap.position.set(0, 0.125, -0.015);
     cap.rotation.x = -0.22;
     headGroup.add(cap);
+  } else if (build.hairStyle === 'headband') {
+    const cap = new THREE.Mesh(
+      trackGeo(geos, new THREE.SphereGeometry(0.142, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+      hairMat
+    );
+    cap.position.set(0, 0.128, -0.015);
+    cap.rotation.x = -0.2;
+    const band = new THREE.Mesh(
+      trackGeo(geos, new THREE.TorusGeometry(0.128, 0.02, 8, 20)),
+      accentMat
+    );
+    band.position.set(0, 0.152, 0.002);
+    band.rotation.x = Math.PI * 0.46;
+    const tail = new THREE.Mesh(
+      trackGeo(geos, new THREE.BoxGeometry(0.055, 0.14, 0.016)),
+      accentMat
+    );
+    tail.position.set(0, 0.09, -0.135);
+    tail.rotation.x = 0.25;
+    headGroup.add(cap, band, tail);
+  } else if (build.hairStyle === 'spiky') {
+    const baseCap = new THREE.Mesh(
+      trackGeo(geos, new THREE.SphereGeometry(0.139, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48)),
+      hairMat
+    );
+    baseCap.position.set(0, 0.125, -0.012);
+    headGroup.add(baseCap);
+    const spikeGeo = trackGeo(geos, new THREE.ConeGeometry(0.036, 0.095, 5));
+    for (let i = -2; i <= 2; i++) {
+      const sp = new THREE.Mesh(spikeGeo, hairMat);
+      sp.position.set(i * 0.032, 0.225 - Math.abs(i) * 0.012, 0.02 - Math.abs(i) * 0.015);
+      sp.rotation.z = -i * 0.18;
+      sp.rotation.x = 0.12;
+      headGroup.add(sp);
+    }
   } else if (build.hairStyle === 'mohawk') {
     const fin = new THREE.Mesh(
       trackGeo(geos, new THREE.BoxGeometry(0.042, 0.11, 0.21)),
@@ -408,6 +462,74 @@ export function createWrestlerRig(
     backMane.position.set(0, -0.01, -0.115);
     backMane.rotation.x = 0.2;
     headGroup.add(topHair, backMane);
+  }
+
+  // Sculpted 3D Beard / Jawline mass for rugged bearded silhouettes
+  if (build.hasBeard && build.hairStyle !== 'mask') {
+    const beard = new THREE.Mesh(
+      trackGeo(geos, new THREE.SphereGeometry(0.088, 12, 8)),
+      hairMat
+    );
+    beard.position.set(0, 0.032, 0.068);
+    beard.scale.set(1.05, 0.72, 0.85);
+    headGroup.add(beard);
+  }
+
+  // 2b. Modular 3D Wrestler Accessories (Elbow Pads, Armbands, Knee Pads, Kickpads)
+  if (!isRef) {
+    const lb = build.limbBulk ?? 1;
+    const padMat = trackMat(
+      mats,
+      new THREE.MeshPhysicalMaterial({
+        color: '#151922',
+        roughness: 0.42,
+        metalness: 0.14,
+        clearcoat: 0.2,
+      })
+    );
+
+    if (build.hasElbowPads) {
+      const elbowGeo = trackGeo(geos, new THREE.CylinderGeometry(0.067 * lb, 0.063 * lb, 0.115, 12));
+      for (const bone of [skinnedBody.bones.LForearm, skinnedBody.bones.RForearm]) {
+        const pad = new THREE.Mesh(elbowGeo, padMat);
+        pad.position.set(0, -0.02, 0);
+        pad.castShadow = true;
+        bone.add(pad);
+      }
+    }
+
+    if (build.hasArmbands) {
+      const bandGeo = trackGeo(geos, new THREE.CylinderGeometry(0.083 * lb, 0.081 * lb, 0.045, 12));
+      for (const bone of [skinnedBody.bones.LUpperArm, skinnedBody.bones.RUpperArm]) {
+        const armBand = new THREE.Mesh(bandGeo, accentMat);
+        armBand.position.set(0, -0.11, 0);
+        bone.add(armBand);
+      }
+    }
+
+    if (build.hasKneePads) {
+      const kneeGeo = trackGeo(geos, new THREE.CylinderGeometry(0.087 * lb, 0.084 * lb, 0.135, 12));
+      const stripeGeo = trackGeo(geos, new THREE.BoxGeometry(0.055 * lb, 0.055, 0.025));
+      for (const bone of [skinnedBody.bones.LShin, skinnedBody.bones.RShin]) {
+        const kPad = new THREE.Mesh(kneeGeo, padMat);
+        kPad.position.set(0, -0.02, 0.008);
+        kPad.castShadow = true;
+        const emblem = new THREE.Mesh(stripeGeo, accentMat);
+        emblem.position.set(0, 0, 0.082 * lb);
+        kPad.add(emblem);
+        bone.add(kPad);
+      }
+    }
+
+    if (build.hasKickPads) {
+      const kickGeo = trackGeo(geos, new THREE.CylinderGeometry(0.082 * lb, 0.068 * lb, 0.22, 12));
+      for (const bone of [skinnedBody.bones.LShin, skinnedBody.bones.RShin]) {
+        const kGuard = new THREE.Mesh(kickGeo, accentMat);
+        kGuard.position.set(0, -0.23, 0.012);
+        kGuard.scale.set(0.95, 1, 1.06);
+        bone.add(kGuard);
+      }
+    }
   }
 
   // 3. Tailored Open-Front V-Taper Entrance Vest hugging bones.Chest (world Y = 1.29)
