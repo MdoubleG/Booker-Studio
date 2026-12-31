@@ -4,8 +4,18 @@ import {
   CommentaryBeat,
   PromotionId,
   Wrestler,
-  WrestlingStyle,
 } from './types';
+import {
+  classifyWrestlerArchetype,
+  parseHeightInches,
+  parseWeightLbs,
+  WRESTLER_ARCHETYPES,
+  WrestlerArchetypeId,
+  WrestlerAttireStyle,
+  WrestlerGearPattern,
+  WrestlerHairStyle,
+} from './wrestlerArchetypes';
+import { evaluatePairedSequence, PairedInteractionKind } from './pairedInteractions';
 
 export type CameraPresetId =
   | 'auto'
@@ -67,19 +77,27 @@ export interface BrandArenaPalette {
 }
 
 export interface WrestlerBuildSpec {
+  archetype: WrestlerArchetypeId;
   heightScale: number;
   shoulderScale: number;
   torsoWidth: number;
+  waistBulk: number;
+  muscularity: number;
+  limbBulk: number;
   gearPrimaryHex: string;
   gearAccentHex: string;
   skinToneHex: string;
   hairColorHex: string;
-  hairStyle: 'short' | 'long' | 'mohawk' | 'bald' | 'ponytail' | 'mask';
-  trunksStyle: 'trunks' | 'tights' | 'singlet';
+  hairStyle: WrestlerHairStyle;
+  trunksStyle: WrestlerAttireStyle;
   hasKneePads: boolean;
+  hasElbowPads: boolean;
+  hasArmbands: boolean;
+  hasKickPads: boolean;
+  hasWristTape: boolean;
   hasTattoos: boolean;
   hasBeard: boolean;
-  gearPattern: 'chevron' | 'stripes' | 'stars' | 'camo';
+  gearPattern: WrestlerGearPattern;
   isFemale: boolean;
   seed: number;
 }
@@ -253,61 +271,110 @@ export function getBrandArenaPalette(promotionId: PromotionId): BrandArenaPalett
   };
 }
 
-const SKIN_TONES = ['#D8A884', '#C48D66', '#A87049', '#7D4D31', '#563320', '#DFAF8C'];
-const GEAR_FACE = ['#2E7CF6', '#D4A43E', '#22A06B', '#0EA5E9', '#06B6D4', '#E14E5A'];
-const GEAR_HEEL = ['#A61E34', '#181C24', '#6D28D9', '#B45309', '#334155', '#BE123C'];
-const HAIR_COLORS = ['#1C1917', '#3B281B', '#7C4D25', '#D6A84E', '#0F172A', '#7F1D1D'];
-const GEAR_PATTERNS: WrestlerBuildSpec['gearPattern'][] = ['chevron', 'stripes', 'stars', 'camo'];
-
-const STYLE_DIMENSIONS: Record<
-  WrestlingStyle,
-  { h: number; sh: number; w: number; trunks: WrestlerBuildSpec['trunksStyle'] }
-> = {
-  Powerhouse: { h: 1.11, sh: 1.24, w: 1.16, trunks: 'singlet' },
-  Brawler: { h: 1.04, sh: 1.12, w: 1.08, trunks: 'trunks' },
-  Technician: { h: 0.99, sh: 1.0, w: 0.98, trunks: 'trunks' },
-  'High Flyer': { h: 0.93, sh: 0.92, w: 0.9, trunks: 'tights' },
-  Showman: { h: 1.02, sh: 1.04, w: 1.0, trunks: 'tights' },
-  Striker: { h: 0.97, sh: 0.99, w: 0.96, trunks: 'trunks' },
-};
+const SKIN_TONES = ['#E3B896', '#D8A884', '#C48D66', '#A87049', '#7D4D31', '#563320', '#DFAF8C'];
+const GEAR_FACE = ['#2E7CF6', '#D4A43E', '#22A06B', '#0EA5E9', '#06B6D4', '#E14E5A', '#10B981', '#F59E0B'];
+const GEAR_HEEL = ['#A61E34', '#181C24', '#6D28D9', '#B45309', '#334155', '#BE123C', '#4C1D95', '#991B1B'];
+const HAIR_COLORS = ['#1C1917', '#3B281B', '#7C4D25', '#D6A84E', '#0F172A', '#7F1D1D', '#E2E8F0'];
+const GEAR_PATTERNS: WrestlerGearPattern[] = ['chevron', 'stripes', 'stars', 'camo', 'lightning', 'flames'];
 
 export function resolveWrestlerBuild(wrestler: Wrestler): WrestlerBuildSpec {
   const h = hashString(wrestler.id + wrestler.name);
   const isFemale = wrestler.gender === 'female';
-  const dim = STYLE_DIMENSIONS[wrestler.style] ?? STYLE_DIMENSIONS.Technician;
+  const archetypeId = classifyWrestlerArchetype(wrestler);
+  const profile = WRESTLER_ARCHETYPES[archetypeId];
   const gearPool = wrestler.alignment === 'face' ? GEAR_FACE : GEAR_HEEL;
 
-  const hairOptions: WrestlerBuildSpec['hairStyle'][] = isFemale
-    ? ['long', 'ponytail', 'short']
-    : wrestler.style === 'High Flyer' && h % 3 === 0
-      ? ['mask', 'short', 'long']
-      : ['short', 'long', 'mohawk', 'bald'];
+  // Blend real parsed height & weight with archetype proportions so giants tower & cruiserweights look nimble
+  const heightInches = parseHeightInches(wrestler.height);
+  const weightLbs = parseWeightLbs(wrestler.weight);
+  const heightFactor = Math.max(0.84, Math.min(1.26, heightInches / 72));
+  const weightFactor = Math.max(0.8, Math.min(1.32, weightLbs / 225));
+
+  const hairOptions: WrestlerHairStyle[] = isFemale
+    ? ['long', 'ponytail', 'short', 'headband']
+    : archetypeId === 'high_flyer' || archetypeId === 'cruiserweight'
+      ? ['mask', 'spiky', 'headband', 'short', 'long']
+      : archetypeId === 'giant' || archetypeId === 'heavyweight_powerhouse'
+        ? ['bald', 'short', 'mohawk', 'long']
+        : ['short', 'long', 'mohawk', 'bald', 'headband', 'spiky'];
 
   const heightScale = Number(
-    ((isFemale ? dim.h * 0.91 : dim.h) + ((h % 7) - 3) * 0.01).toFixed(3)
+    (
+      (profile.baseHeightScale * 0.55 + heightFactor * 0.45) * (isFemale ? 0.96 : 1.0) +
+      ((h % 5) - 2) * 0.008
+    ).toFixed(3)
   );
-  const shoulderScale = Number((isFemale ? dim.sh * 0.84 : dim.sh).toFixed(3));
-  const torsoWidth = Number((isFemale ? dim.w * 0.85 : dim.w).toFixed(3));
+  const shoulderScale = Number(
+    ((profile.shoulderScale * 0.72 + weightFactor * 0.28) * (isFemale ? 0.85 : 1.0)).toFixed(3)
+  );
+  const torsoWidth = Number(
+    ((profile.torsoWidth * 0.68 + weightFactor * 0.32) * (isFemale ? 0.86 : 1.0)).toFixed(3)
+  );
+  const waistBulk = Number(
+    ((profile.waistBulk * 0.7 + weightFactor * 0.3) * (isFemale ? 0.82 : 1.0)).toFixed(3)
+  );
+  const muscularity = Number(
+    (profile.muscularity * (isFemale ? 0.85 : 1.0)).toFixed(3)
+  );
+  const limbBulk = Number(
+    ((profile.limbBulk * 0.72 + weightFactor * 0.28) * (isFemale ? 0.85 : 1.0)).toFixed(3)
+  );
 
   const gearPrimaryHex = gearPool[h % gearPool.length];
   const gearAccentHex =
-    wrestler.alignment === 'face' ? '#F4F6FA' : h % 2 === 0 ? '#D4A43E' : '#D93B48';
+    wrestler.alignment === 'face'
+      ? h % 3 === 0
+        ? '#FACC15'
+        : '#F4F6FA'
+      : h % 2 === 0
+        ? '#D4A43E'
+        : '#EF4444';
 
-  const hairStyle = hairOptions[(h >> 2) % hairOptions.length];
+  const hairStyle =
+    wrestler.name.toLowerCase().includes('penta') || wrestler.name.toLowerCase().includes('rey')
+      ? 'mask'
+      : hairOptions[(h >> 2) % hairOptions.length];
+
+  const attirePool: WrestlerAttireStyle[] = [
+    profile.defaultAttire,
+    'trunks',
+    'tights',
+    'singlet',
+    'shorts',
+    'mma_shorts',
+  ];
+  const trunksStyle: WrestlerAttireStyle = isFemale
+    ? 'tights'
+    : h % 3 === 0
+      ? attirePool[(h >> 3) % attirePool.length]
+      : profile.defaultAttire;
 
   return {
+    archetype: archetypeId,
     heightScale,
     shoulderScale,
     torsoWidth,
+    waistBulk,
+    muscularity,
+    limbBulk,
     gearPrimaryHex,
     gearAccentHex,
     skinToneHex: SKIN_TONES[(h >> 3) % SKIN_TONES.length],
     hairColorHex: HAIR_COLORS[(h >> 6) % HAIR_COLORS.length],
     hairStyle,
-    trunksStyle: isFemale ? 'tights' : dim.trunks,
-    hasKneePads: wrestler.style !== 'Showman' || h % 2 === 0,
-    hasTattoos: !isFemale && (wrestler.style === 'Brawler' || wrestler.style === 'Striker' || h % 3 === 1),
-    hasBeard: !isFemale && hairStyle !== 'mask' && h % 2 === 1,
+    trunksStyle,
+    hasKneePads: profile.preferredAccessories.kneePads || h % 2 === 0,
+    hasElbowPads: profile.preferredAccessories.elbowPads || h % 3 === 1,
+    hasArmbands: profile.preferredAccessories.armbands || h % 4 === 2,
+    hasKickPads: profile.preferredAccessories.kickPads || trunksStyle === 'mma_shorts',
+    hasWristTape: profile.preferredAccessories.wristTape,
+    hasTattoos:
+      !isFemale &&
+      (archetypeId === 'brawler' ||
+        archetypeId === 'heavyweight_powerhouse' ||
+        wrestler.style === 'Striker' ||
+        h % 3 === 1),
+    hasBeard: !isFemale && hairStyle !== 'mask' && (archetypeId === 'brawler' || archetypeId === 'giant' || h % 2 === 1),
     gearPattern: GEAR_PATTERNS[(h >> 4) % GEAR_PATTERNS.length],
     isFemale,
     seed: h,
@@ -1177,14 +1244,39 @@ export function evaluateChoreographyMotion(
     return { ...base, actors, referee, motion };
   }
 
-  // 5. Dynamic Style-Tailored Signature Sequences (4.4s rhythmic loops!)
+  // 5. Dynamic Style-Tailored Signature & Paired Sequences (7 distinct synchronized sequences!)
   const cycleSec = 4.4;
   const loop = (timeSec % cycleSec) / cycleSec;
   const beatId = Math.floor(timeSec / cycleSec);
-  const seqVariant = (input.currentMinute + beatId) % 3;
+  const seqVariant = (((input.currentMinute - 3 + beatId) % 7) + 7) % 7;
+  const defenderStyle = input.participants[defenderIdx]?.style ?? 'Technician';
 
-  // Variant A: Irish Whip -> Rope Rebound -> Running Spear / Clothesline / Superkick!
-  if (seqVariant === 0) {
+  const PAIRED_KINDS: Record<number, PairedInteractionKind> = {
+    3: 'collar_tie_reversal',
+    4: 'ddt_pin_drama',
+    5: 'strike_block_counter',
+    6: 'submission_rope_escape',
+  };
+
+  if (PAIRED_KINDS[seqVariant]) {
+    const paired = evaluatePairedSequence({
+      kind: PAIRED_KINDS[seqVariant],
+      loop01: loop,
+      beatId,
+      attackerStyle,
+      defenderStyle,
+    });
+    att.position = { ...paired.attackerPos };
+    def.position = { ...paired.defenderPos };
+    att.yaw = paired.attackerYaw;
+    def.yaw = paired.defenderYaw;
+    att.pose = paired.attackerPose;
+    def.pose = paired.defenderPose;
+    spotLabel = paired.spotLabel;
+    autoCamera = paired.autoCamera;
+    fovPulse = paired.fovPulse;
+    Object.assign(motion, paired.motionPatch);
+  } else if (seqVariant === 0) {
     if (loop < 0.22) {
       // Collar lock & whip windup
       const p = smoothstep(loop / 0.22);
@@ -1447,25 +1539,53 @@ export function computeCameraRigTarget(
   timeSec: number
 ): CameraRigTarget {
   const focus = choreography.focusTarget;
-  const driftX = Math.sin(timeSec * 0.65) * 0.35;
-  const driftY = Math.cos(timeSec * 0.45) * 0.12;
+  const driftX = Math.sin(timeSec * 0.65) * 0.28;
+  const driftY = Math.cos(timeSec * 0.45) * 0.1;
+
+  // Compute live bounding span of active ring actors so both wrestlers stay framed cleanly
+  let actorSpan = 1.6;
+  if (choreography.actors.length >= 2) {
+    const a = choreography.actors[0].position;
+    const b = choreography.actors[1].position;
+    if (a.z < 3.4 && b.z < 3.4) {
+      actorSpan = Math.max(1.1, Math.min(4.8, Math.hypot(b.x - a.x, b.z - a.z)));
+    }
+  }
+  const spanZoom = Math.max(0, (actorSpan - 2.0) * 0.62);
+  const isDramaticClose =
+    Boolean(choreography.motion.finisherActive) ||
+    choreography.spotTag === 'victory' ||
+    choreography.actors.some((a) => a.pose === 'pin_cover' || a.pose === 'submission_hold');
+  const dramaZoomIn = isDramaticClose ? -0.95 : 0;
 
   switch (preset) {
     case 'hard_cam':
       return {
-        position: { x: driftX * 0.55 + focus.x * 0.28, y: 4.1 + driftY, z: 8.8 },
-        lookAt: { x: focus.x * 0.62, y: Math.max(RING_MAT_Y + 0.85, focus.y * 0.94), z: focus.z * 0.45 - 0.15 },
-        fov: 37 + choreography.fovPulse * 0.45,
+        position: {
+          x: driftX * 0.55 + focus.x * 0.34,
+          y: 3.95 + driftY + spanZoom * 0.25,
+          z: Math.max(6.8, 8.4 + spanZoom + dramaZoomIn),
+        },
+        lookAt: {
+          x: focus.x * 0.72,
+          y: Math.max(RING_MAT_Y + 0.82, focus.y * 0.94),
+          z: focus.z * 0.52 - 0.12,
+        },
+        fov: Math.max(31, 36 + choreography.fovPulse * 0.42 - (isDramaticClose ? 2.5 : 0)),
       };
     case 'ringside':
       return {
         position: {
-          x: 5.3 + Math.sin(timeSec * 0.5) * 0.7,
-          y: 2.85 + driftY,
-          z: 4.9,
+          x: 4.95 + Math.sin(timeSec * 0.5) * 0.55 + spanZoom * 0.45,
+          y: 2.75 + driftY,
+          z: Math.max(3.9, 4.75 + spanZoom * 0.4 + dramaZoomIn * 0.55),
         },
-        lookAt: { x: focus.x * 0.78, y: Math.max(RING_MAT_Y + 0.85, focus.y * 0.96), z: focus.z * 0.72 },
-        fov: 40 + choreography.fovPulse * 0.5,
+        lookAt: {
+          x: focus.x * 0.82,
+          y: Math.max(RING_MAT_Y + 0.82, focus.y * 0.95),
+          z: focus.z * 0.75,
+        },
+        fov: Math.max(33, 38.5 + choreography.fovPulse * 0.45 - (isDramaticClose ? 2 : 0)),
       };
     case 'ramp':
       return {
@@ -1475,14 +1595,18 @@ export function computeCameraRigTarget(
       };
     case 'corner':
       return {
-        position: { x: -4.15, y: 3.15 + driftY, z: 4.2 },
-        lookAt: { x: focus.x * 0.82, y: focus.y + 0.25, z: focus.z * 0.82 },
-        fov: 36 + choreography.fovPulse * 0.55,
+        position: {
+          x: -3.95 - spanZoom * 0.3,
+          y: 3.05 + driftY,
+          z: Math.max(3.5, 4.05 + spanZoom * 0.3 + dramaZoomIn * 0.4),
+        },
+        lookAt: { x: focus.x * 0.84, y: focus.y + 0.22, z: focus.z * 0.84 },
+        fov: Math.max(32, 35.5 + choreography.fovPulse * 0.5 - (isDramaticClose ? 2 : 0)),
       };
     case 'overhead':
       return {
-        position: { x: driftX * 1.1, y: 11.2, z: 5.8 },
-        lookAt: { x: focus.x * 0.3, y: RING_MAT_Y + 0.5, z: -0.3 },
+        position: { x: driftX * 1.1, y: 11.0, z: 5.6 },
+        lookAt: { x: focus.x * 0.35, y: RING_MAT_Y + 0.5, z: -0.3 },
         fov: 42,
       };
   }

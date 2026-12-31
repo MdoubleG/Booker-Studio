@@ -28,12 +28,15 @@ export interface WrestlerAnimSelection {
   variantIndex: number;
 }
 
-const BOXING_POSES = new Set<WrestlerPoseId>([
-  'strike_windup',
-  'strike_hit',
-  'clothesline',
-  'chair_swing',
-]);
+export interface MatchAnimContext {
+  segFinished?: boolean;
+  /** Normalized 0..1 match fatigue / exhaustion level */
+  fatigue01?: number;
+}
+
+const HOOK_POSES = new Set<WrestlerPoseId>(['clothesline', 'chair_swing']);
+
+const BOXING_POSES = new Set<WrestlerPoseId>(['strike_windup', 'strike_hit']);
 
 const FRONT_KICK_POSES = new Set<WrestlerPoseId>([
   'spear_lunge',
@@ -44,23 +47,32 @@ const FRONT_KICK_POSES = new Set<WrestlerPoseId>([
   'table_flip',
 ]);
 
-const ROUNDHOUSE_POSES = new Set<WrestlerPoseId>([
-  'superkick',
-  'springboard',
-]);
+const ROUNDHOUSE_POSES = new Set<WrestlerPoseId>(['superkick', 'springboard']);
 
 /**
  * Maps director poses (from arena3dDirector ChoreographyFrame) to both a reusable
  * semantic animation state and a preferred clip variant so live matches use all
- * 7 Mixamo animations (FightingIdle, ShadowBoxing, Boxing, BigFrontKick,
- * RoundHouseKick, KnockOut_Loser, KnockOut_Winner) driven by actual match events.
+ * 7 Mixamo FBX files across 18 distinct wrestling clips/sub-clips driven by actual
+ * match events, reversals, fatigue, and finish states.
  */
-export function mapPoseToAnimSelection(pose: WrestlerPoseId): WrestlerAnimSelection {
+export function mapPoseToAnimSelection(
+  pose: WrestlerPoseId,
+  ctx?: MatchAnimContext
+): WrestlerAnimSelection {
   if (pose === 'idle' || pose === 'mic_talk') {
+    if ((ctx?.fatigue01 ?? 0) >= 0.72) {
+      return { state: 'exhausted', preferredClipId: 'exhausted', variantIndex: 0 };
+    }
     return { state: 'idle', preferredClipId: 'idle', variantIndex: 0 };
   }
-  if (pose === 'ready_stance' || pose === 'lockup') {
+  if (pose === 'ready_stance') {
+    if ((ctx?.fatigue01 ?? 0) >= 0.8) {
+      return { state: 'exhausted', preferredClipId: 'exhausted', variantIndex: 0 };
+    }
     return { state: 'stance', preferredClipId: 'stance', variantIndex: 0 };
+  }
+  if (pose === 'lockup') {
+    return { state: 'grapple', preferredClipId: 'grapple_lockup', variantIndex: 0 };
   }
   if (
     pose === 'walk_ramp' ||
@@ -74,22 +86,31 @@ export function mapPoseToAnimSelection(pose: WrestlerPoseId): WrestlerAnimSelect
   if (BOXING_POSES.has(pose)) {
     return { state: 'strike', preferredClipId: 'strike_boxing', variantIndex: 0 };
   }
+  if (HOOK_POSES.has(pose)) {
+    return { state: 'strike', preferredClipId: 'strike_hook', variantIndex: 1 };
+  }
   if (FRONT_KICK_POSES.has(pose)) {
-    return { state: 'strike', preferredClipId: 'strike_front_kick', variantIndex: 1 };
+    return { state: 'strike', preferredClipId: 'strike_front_kick', variantIndex: 2 };
   }
   if (ROUNDHOUSE_POSES.has(pose)) {
-    return { state: 'strike', preferredClipId: 'strike_roundhouse', variantIndex: 2 };
+    return { state: 'strike', preferredClipId: 'strike_roundhouse', variantIndex: 3 };
   }
   if (REACTION_POSES.has(pose) || pose === 'turn_betrayal') {
     return { state: 'react', preferredClipId: 'react', variantIndex: 0 };
   }
   if (pose === 'mat_sell' || pose === 'submission_hold' || pose === 'pin_cover') {
+    if (ctx?.segFinished && pose === 'mat_sell') {
+      return { state: 'defeat', preferredClipId: 'defeat', variantIndex: 0 };
+    }
     return { state: 'knockdown', preferredClipId: 'knockdown', variantIndex: 0 };
   }
   if (pose === 'kickout') {
     return { state: 'recovery', preferredClipId: 'recovery', variantIndex: 0 };
   }
-  if (pose === 'victory_belt' || pose === 'taunt') {
+  if (pose === 'taunt') {
+    return { state: 'taunt', preferredClipId: 'taunt', variantIndex: 0 };
+  }
+  if (pose === 'victory_belt') {
     return { state: 'victory', preferredClipId: 'victory', variantIndex: 0 };
   }
   return { state: 'stance', preferredClipId: 'stance', variantIndex: 0 };
@@ -100,8 +121,8 @@ export function mapPoseToAnimSelection(pose: WrestlerPoseId): WrestlerAnimSelect
  * WrestlerAnimationController semantic states so any rigged wrestler can perform
  * coordinated attacks, reactions, knockdowns, and recoveries.
  */
-export function mapPoseToAnimState(pose: WrestlerPoseId): WrestlerAnimState {
-  return mapPoseToAnimSelection(pose).state;
+export function mapPoseToAnimState(pose: WrestlerPoseId, ctx?: MatchAnimContext): WrestlerAnimState {
+  return mapPoseToAnimSelection(pose, ctx).state;
 }
 
 export interface CoordinatedActorsResult {

@@ -18,6 +18,7 @@ import {
   getBrandArenaPalette,
 } from '../game/arena3dDirector';
 import { detectSoftwareWebGL } from '../game/webglUtils';
+import { detectAdaptiveRenderProfile } from '../game/mobilePerformance';
 import { coordinateMatchActors } from '../game/matchInteraction';
 import { getWrestlerModelSpec } from '../game/wrestlerModelRegistry';
 import { getWrestlerPortrait } from '../game/catalog';
@@ -206,10 +207,11 @@ export function Arena3DStage({
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    const renderProfile = detectAdaptiveRenderProfile(isSoftwareGl);
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: renderProfile.enableAntialias,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -219,9 +221,9 @@ export function Arena3DStage({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.toneMappingExposure = 0.98;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, renderProfile.maxPixelRatio));
+    renderer.shadowMap.enabled = renderProfile.enableShadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const rect = container.getBoundingClientRect();
@@ -246,17 +248,17 @@ export function Arena3DStage({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#070A10');
-    scene.fog = new THREE.FogExp2('#070A10', 0.017);
+    scene.fog = new THREE.FogExp2('#070A10', 0.0155);
 
     // Mandatory studio environment reflections (hardware & software WebGL alike)
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.45;
+    scene.environmentIntensity = 0.5;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.25, 130);
-    camera.position.set(0, 5.4, 12.2);
+    const camera = new THREE.PerspectiveCamera(40, initW / initH, 0.25, 130);
+    camera.position.set(0, 4.9, 10.6);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
@@ -275,7 +277,7 @@ export function Arena3DStage({
     };
     controls.addEventListener('start', onControlStart);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), renderProfile.maxAnisotropy);
     const titantron = new TitantronRenderer(maxAniso);
     const contactShadowTex = createContactShadowTexture();
 
@@ -285,7 +287,12 @@ export function Arena3DStage({
       titantron.texture,
       maxAniso,
       initialSim.isTitleMatch,
-      initialSim.sponsorDeal
+      initialSim.sponsorDeal,
+      {
+        crowdCount: renderProfile.crowdCount,
+        shadowMapSize: renderProfile.shadowMapSize,
+        enableShadows: renderProfile.enableShadows,
+      }
     );
     scene.add(arenaWorld.root);
 
@@ -377,10 +384,10 @@ export function Arena3DStage({
     let vignettePass: ShaderPass | null = null;
     let outputPass: OutputPass | null = null;
 
-    if (!isSoftwareGl) {
+    if (renderProfile.enablePostProcessing) {
       renderer.compile(scene, camera);
       composer = new EffectComposer(renderer);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, renderProfile.maxPixelRatio));
       composer.setSize(initW, initH);
       composer.addPass(new RenderPass(scene, camera));
 
@@ -525,10 +532,21 @@ export function Arena3DStage({
       shakeTrauma = Math.max(0, shakeTrauma - poseDt * 1.9);
 
       const coordinated = coordinateMatchActors(dynamicFrame.actors);
+      const matchFatigue = Math.max(
+        0,
+        Math.min(
+          1,
+          sim.choreographyInput.currentMinute / Math.max(1, sim.choreographyInput.plannedTotal)
+        )
+      );
+      const animCtx = {
+        segFinished: sim.choreographyInput.segFinished,
+        fatigue01: matchFatigue,
+      };
       for (const actor of coordinated.actors) {
         const rActor = riggedActors.get(actor.wrestlerId);
         if (rActor) {
-          updateRiggedModelActor(rActor, actor, dt);
+          updateRiggedModelActor(rActor, actor, dt, animCtx);
           continue;
         }
         const rig = rigs.get(actor.wrestlerId);
@@ -539,6 +557,7 @@ export function Arena3DStage({
       updateRefereeRig(refereeRig, dynamicFrame.referee, elapsed, poseDt);
 
       (window as any).__BOOKER_3D_DIAG__ = {
+        renderTier: renderProfile.tier,
         spotLabel: dynamicFrame.spotLabel,
         spotTag: dynamicFrame.spotTag,
         riggedActors: Array.from(riggedActors.values()).map((ra) => {
@@ -551,6 +570,7 @@ export function Arena3DStage({
             hasTextures: ra.hasTextures,
             activeState: snap.activeState,
             activeClipId: snap.activeClipId,
+            exhaustion: snap.exhaustion,
             registeredClipIds: snap.registeredClipIds,
             y: Number(ra.root.position.y.toFixed(3)),
             x: Number(ra.root.position.x.toFixed(3)),

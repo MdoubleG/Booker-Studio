@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ActorTargetState, RING_MAT_Y } from '../../game/arena3dDirector';
 import { loadAdaptedClip } from '../../game/animationClipCache';
 import { AssetLoaderManager } from '../../game/assetLoader';
-import { mapPoseToAnimSelection } from '../../game/matchInteraction';
+import { mapPoseToAnimSelection, MatchAnimContext } from '../../game/matchInteraction';
 import {
   BoneFloorProbe,
   clampInsideRing,
@@ -159,13 +159,18 @@ export async function loadRiggedModelActor(
 export function updateRiggedModelActor(
   actor: RiggedModelActor,
   target: ActorTargetState,
-  dt: number
+  dt: number,
+  animCtx?: MatchAnimContext
 ): void {
-  const selection = mapPoseToAnimSelection(target.pose);
+  if (animCtx?.fatigue01 !== undefined) {
+    actor.controller.setExhaustion(animCtx.fatigue01);
+  }
+  const selection = mapPoseToAnimSelection(target.pose, animCtx);
   if (selection.preferredClipId !== actor.lastAnimClipId || selection.state !== actor.lastAnimState) {
-    const playedPreferred = actor.controller.playClip(selection.preferredClipId);
+    const force = selection.state === 'victory' || selection.state === 'defeat';
+    const playedPreferred = actor.controller.playClip(selection.preferredClipId, { forceRestart: force });
     if (!playedPreferred) {
-      actor.controller.playState(selection.state, selection.variantIndex);
+      actor.controller.playState(selection.state, selection.variantIndex, { forceRestart: force });
     }
     const snap = actor.controller.getSnapshot();
     actor.lastAnimState = snap.activeState;

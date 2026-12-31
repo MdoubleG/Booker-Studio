@@ -5,9 +5,15 @@ export type WrestlerAnimState =
   | 'stance'
   | 'move'
   | 'strike'
+  | 'grapple'
+  | 'block'
   | 'react'
   | 'knockdown'
+  | 'grounded'
   | 'recovery'
+  | 'exhausted'
+  | 'taunt'
+  | 'defeat'
   | 'victory';
 
 export interface RegisteredAnimClip {
@@ -35,6 +41,7 @@ export interface WrestlerAnimControllerSnapshot {
   clipDuration: number;
   isLooping: boolean;
   transitionCount: number;
+  exhaustion: number;
   registeredClipIds: string[];
 }
 
@@ -43,9 +50,15 @@ const DEFAULT_FADE_BY_STATE: Record<WrestlerAnimState, number> = {
   stance: 0.28,
   move: 0.24,
   strike: 0.14,
+  grapple: 0.18,
+  block: 0.14,
   react: 0.12,
-  knockdown: 0.2,
+  knockdown: 0.18,
+  grounded: 0.24,
   recovery: 0.28,
+  exhausted: 0.38,
+  taunt: 0.26,
+  defeat: 0.26,
   victory: 0.32,
 };
 
@@ -54,17 +67,23 @@ const DEFAULT_LOOP_BY_STATE: Record<WrestlerAnimState, boolean> = {
   stance: true,
   move: true,
   strike: false,
+  grapple: true,
+  block: false,
   react: false,
   knockdown: false,
+  grounded: true,
   recovery: false,
+  exhausted: true,
+  taunt: false,
+  defeat: false,
   victory: true,
 };
 
 /**
  * Reusable, character-agnostic Three.js animation state controller for rigged wrestlers.
  * Supports multiple clip variants per semantic wrestling state, smooth crossfades,
- * conflict prevention (stops stale overlapping actions), and automatic return from
- * one-shot strikes/reactions/recovery back to a fighting stance.
+ * conflict prevention (stops stale overlapping actions), exhaustion tempo modulation,
+ * knockdown-to-recovery protection, and automatic return from one-shot actions.
  */
 export class WrestlerAnimationController {
   private readonly mixer: THREE.AnimationMixer;
@@ -77,7 +96,9 @@ export class WrestlerAnimationController {
   private fadingOutAction: THREE.AnimationAction | null = null;
   private activeLooping = true;
   private timeScale = 1.0;
+  private exhaustion = 0;
   private transitionCount = 0;
+  private stateElapsedSec = 0;
   private pendingAutoReturnState: WrestlerAnimState | null = null;
 
   constructor(mixer: THREE.AnimationMixer) {
@@ -110,9 +131,21 @@ export class WrestlerAnimationController {
 
   public setTimeScale(scale: number): void {
     this.timeScale = Math.max(0.05, Math.min(4.0, scale));
-    if (this.activeAction) {
-      this.activeAction.setEffectiveTimeScale(this.timeScale);
-    }
+    this.applyEffectiveTimeScale();
+  }
+
+  /**
+   * Modulates animation pacing based on match stamina/exhaustion (0 = fresh, 1 = exhausted).
+   */
+  public setExhaustion(fatigue01: number): void {
+    this.exhaustion = Math.max(0, Math.min(1, fatigue01));
+    this.applyEffectiveTimeScale();
+  }
+
+  private applyEffectiveTimeScale(): void {
+    if (!this.activeAction) return;
+    const fatigueFactor = 1 - this.exhaustion * 0.22;
+    this.activeAction.setEffectiveTimeScale(this.timeScale * fatigueFactor);
   }
 
   /**
@@ -149,6 +182,18 @@ export class WrestlerAnimationController {
         nextAction.clampWhenFinished = !options.loop;
       }
       return true;
+    }
+
+    // Context guard: a knocked-down or grounded wrestler must recover before snapping to standing idle/stance/move
+    if (
+      !options?.forceRestart &&
+      (this.activeEntry?.state === 'knockdown' || this.activeEntry?.state === 'grounded') &&
+      (entry.state === 'idle' || entry.state === 'stance' || entry.state === 'move' || entry.state === 'exhausted')
+    ) {
+      const recoveryIds = this.stateVariants.get('recovery');
+      if (recoveryIds && recoveryIds.length > 0 && clipId !== recoveryIds[0]) {
+        return this.playClip(recoveryIds[0], { ...options, forceRestart: true });
+      }
     }
 
     const fadeSec =
@@ -189,11 +234,12 @@ export class WrestlerAnimationController {
       this.fadingOutAction = prevAction;
     }
 
+    const fatigueFactor = 1 - this.exhaustion * 0.22;
     nextAction.reset();
     nextAction.enabled = true;
     nextAction.loop = loop ? THREE.LoopRepeat : THREE.LoopOnce;
     nextAction.clampWhenFinished = !loop;
-    nextAction.setEffectiveTimeScale(nextScale);
+    nextAction.setEffectiveTimeScale(nextScale * fatigueFactor);
     nextAction.setEffectiveWeight(1);
     nextAction.play();
 
@@ -205,6 +251,7 @@ export class WrestlerAnimationController {
     this.activeAction = nextAction;
     this.activeLooping = loop;
     this.timeScale = nextScale;
+    this.stateElapsedSec = 0;
     this.transitionCount += 1;
     this.pendingAutoReturnState = !loop ? (entry.returnToState ?? null) : null;
     return true;
@@ -225,7 +272,7 @@ export class WrestlerAnimationController {
     this.activeAction.enabled = true;
     this.activeAction.loop = this.activeLooping ? THREE.LoopRepeat : THREE.LoopOnce;
     this.activeAction.clampWhenFinished = !this.activeLooping;
-    this.activeAction.setEffectiveTimeScale(this.timeScale);
+    this.activeAction.setEffectiveTimeScale(this.timeScale * (1 - this.exhaustion * 0.22));
     this.activeAction.setEffectiveWeight(1);
     this.activeAction.play();
     this.activeAction.time = clamped;
@@ -235,6 +282,7 @@ export class WrestlerAnimationController {
   public update(dtSec: number): void {
     const safeDt = Math.max(0, dtSec);
     if (safeDt > 0) {
+      this.stateElapsedSec += safeDt;
       this.mixer.update(safeDt);
     }
 
@@ -245,7 +293,7 @@ export class WrestlerAnimationController {
       this.fadingOutAction = null;
     }
 
-    // Auto-return from one-shot clips (e.g. strike / react / recovery) back to stance
+    // Auto-return from one-shot clips (e.g. strike / react / knockdown / recovery)
     if (
       this.activeAction &&
       this.activeEntry &&
@@ -256,9 +304,13 @@ export class WrestlerAnimationController {
       if (dur > 0 && this.activeAction.time >= dur - 0.02) {
         const nextState = this.pendingAutoReturnState;
         this.pendingAutoReturnState = null;
-        this.playState(nextState, 0);
+        this.playState(nextState, 0, { forceRestart: true });
       }
     }
+  }
+
+  public getStateElapsedSec(): number {
+    return this.stateElapsedSec;
   }
 
   public getSnapshot(): WrestlerAnimControllerSnapshot {
@@ -270,6 +322,7 @@ export class WrestlerAnimationController {
       clipDuration: this.activeEntry ? this.activeEntry.clip.duration : 0,
       isLooping: this.activeLooping,
       transitionCount: this.transitionCount,
+      exhaustion: this.exhaustion,
       registeredClipIds: Array.from(this.registry.keys()),
     };
   }

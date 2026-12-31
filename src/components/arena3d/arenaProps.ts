@@ -95,12 +95,19 @@ export interface ArenaWorld {
   dispose: () => void;
 }
 
+export interface ArenaWorldQualityOptions {
+  crowdCount?: number;
+  shadowMapSize?: 512 | 1024 | 2048;
+  enableShadows?: boolean;
+}
+
 export function createArenaWorld(
   palette: BrandArenaPalette,
   titantronTex: THREE.CanvasTexture,
   maxAnisotropy: number,
   isTitleMatch: boolean,
-  sponsorDeal?: ArenaSponsorDeal
+  sponsorDeal?: ArenaSponsorDeal,
+  quality?: ArenaWorldQualityOptions
 ): ArenaWorld {
   const root = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
@@ -651,7 +658,7 @@ export function createArenaWorld(
   }
 
   // 4. Instanced Stadium Audience Silhouettes + Crowd Camera Flashbulbs
-  const crowdCount = 460;
+  const crowdCount = Math.max(80, Math.min(460, quality?.crowdCount ?? 460));
   const crowdGeo = trackGeo(new THREE.CapsuleGeometry(0.21, 0.42, 4, 8));
   const crowdMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -884,22 +891,28 @@ export function createArenaWorld(
   breakTableGroup.visible = false;
   root.add(breakTableGroup);
 
-  // 6. Three-Point Broadcast Arena Lighting Rig (balanced contrast for skin/faces & mood)
-  const hemiLight = new THREE.HemisphereLight('#7CA4EE', '#101521', 0.65);
+  // 6. Broadcast Arena Lighting Rig (key spotlight + cool rim + warm front TV fill for wrestler definition)
+  const hemiLight = new THREE.HemisphereLight('#85AEF5', '#101521', 0.72);
   root.add(hemiLight);
 
-  const ringSpotLight = new THREE.SpotLight('#FFF2D4', 64, 42, Math.PI * 0.28, 0.45, 1.35);
+  const shadowSize = quality?.shadowMapSize ?? 1024;
+  const ringSpotLight = new THREE.SpotLight('#FFF4DC', 72, 42, Math.PI * 0.28, 0.48, 1.32);
   ringSpotLight.position.set(3.2, 12.4, 5.2);
-  ringSpotLight.castShadow = true;
-  ringSpotLight.shadow.mapSize.set(1024, 1024);
+  ringSpotLight.castShadow = quality?.enableShadows ?? true;
+  ringSpotLight.shadow.mapSize.set(shadowSize, shadowSize);
   ringSpotLight.shadow.bias = -0.0005;
   ringSpotLight.shadow.normalBias = 0.02;
   ringSpotLight.target.position.set(0, RING_MAT_Y, 0);
   root.add(ringSpotLight, ringSpotLight.target);
 
-  const rimLight = new THREE.DirectionalLight('#60A5FA', 1.35);
+  const rimLight = new THREE.DirectionalLight('#60A5FA', 1.45);
   rimLight.position.set(-6.5, 9.5, -10.5);
   root.add(rimLight);
+
+  // Subtle warm camera-side broadcast fill so wrestler musculature, gear, and faces stay crisp
+  const frontFillLight = new THREE.DirectionalLight('#FFEAD0', 0.72);
+  frontFillLight.position.set(-3.8, 5.6, 9.2);
+  root.add(frontFillLight);
 
   const stageSpotLight = new THREE.PointLight(palette.primaryHex, 24, 26, 1.5);
   stageSpotLight.position.set(0, 4.2, -13.2);
