@@ -1420,6 +1420,28 @@ export function releaseWrestler(
     participantIds: s.participantIds.filter((id) => id !== wrestlerId),
     winnerIds: s.winnerIds.filter((id) => id !== wrestlerId),
   }));
+  const storylines = state.storylines.map((s) => {
+    if (!s.participantIds.includes(wrestlerId)) return s;
+    const participantIds = s.participantIds.filter((id) => id !== wrestlerId);
+    return {
+      ...s,
+      participantIds,
+      active: participantIds.length >= 2 ? s.active : false,
+    };
+  });
+  const factions = (state.factions ?? []).map((f) => {
+    if (!f.memberIds.includes(wrestlerId)) return f;
+    const memberIds = f.memberIds.filter((id) => id !== wrestlerId);
+    return {
+      ...f,
+      memberIds,
+      leaderId: f.leaderId === wrestlerId ? memberIds[0] ?? null : f.leaderId,
+      active: memberIds.length >= 2 ? f.active : false,
+    };
+  });
+  const briefcases = (state.briefcases ?? []).map((b) =>
+    b.holderId === wrestlerId ? { ...b, holderId: null } : b
+  );
 
   return {
     ok: true,
@@ -1430,6 +1452,9 @@ export function releaseWrestler(
       roster: state.roster.filter((r) => r.id !== wrestlerId),
       freeAgents: [{ ...w, contract: { weeklyWage: 0, weeksRemaining: 0, exclusive: false } }, ...state.freeAgents],
       currentCard: card,
+      storylines,
+      factions: state.factions ? factions : state.factions,
+      briefcases: state.briefcases ? briefcases : state.briefcases,
       ledger:
         buyout > 0
           ? [
