@@ -1182,4 +1182,76 @@ test('merchFactor scales show merchRevenue and flows accurately into the financi
   assert.equal(nextState.balance - highMerchState.balance, latestLedger.net);
 });
 
+test('calendar rolls over year after week 52 and applies wrestler aging and progression', () => {
+  const base = createInitialState('wwe_raw');
+  const young = base.roster.find((w) => w.age <= 28)!;
+  const vet = base.roster.find((w) => w.age >= 42)!;
 
+  // Position state at week 52 so completing this show advances into week 53 (new year)
+  const week52State = {
+    ...base,
+    week: 52,
+    year: 2027,
+    calendar: [
+      ...base.calendar,
+      {
+        week: 52,
+        name: 'Season Finale RAW',
+        tier: 'tv' as const,
+        venue: 'MSG',
+        city: 'New York, NY',
+        capacity: 18500,
+        targetMinutes: 90,
+        completed: false,
+      },
+    ],
+  };
+
+  const seg: SegmentResult = {
+    segmentId: 'seg_finale',
+    title: 'Season Finale',
+    type: 'match',
+    matchType: 'singles',
+    participantIds: [young.id, vet.id],
+    winnerIds: [young.id],
+    championshipId: null,
+    storylineId: null,
+    finish: 'clean_pin',
+    plannedMinutes: 15,
+    actualMinutes: 15,
+    rating: 4.0,
+    crowdHeatEnd: 84,
+    heatCurve: [65, 75, 84],
+    beats: [],
+    tacticalCallsUsed: [],
+    titleChanged: false,
+    injuries: [],
+    notes: [],
+    isMainEvent: true,
+  };
+
+  const { nextState } = applyShowResults(week52State, [seg], () => 0.99);
+  assert.equal(nextState.week, 53);
+  assert.equal(nextState.year, 2028, 'Completing week 52 must roll year over to 2028');
+
+  const youngAfter = nextState.roster.find((w) => w.id === young.id)!;
+  const vetAfter = nextState.roster.find((w) => w.id === vet.id)!;
+  assert.equal(youngAfter.age, young.age + 1, 'Young wrestler should age +1 on year rollover');
+  assert.equal(vetAfter.age, vet.age + 1, 'Veteran wrestler should age +1 on year rollover');
+  assert.ok(
+    youngAfter.attributes.technical >= young.attributes.technical &&
+      youngAfter.attributes.psychology >= young.attributes.psychology,
+    'Young prospect should not regress on year rollover'
+  );
+  assert.ok(
+    vetAfter.attributes.stamina < vet.attributes.stamina,
+    `Veteran (${vet.age}) stamina should decline on year rollover (${vet.attributes.stamina} -> ${vetAfter.attributes.stamina})`
+  );
+  assert.ok(
+    (nextState.industryNews ?? []).some((n) => n.text.includes('2028')),
+    'Year rollover should publish a season headline'
+  );
+
+  // Free agents age too for save consistency
+  assert.equal(nextState.freeAgents[0].age, base.freeAgents[0].age + 1);
+});

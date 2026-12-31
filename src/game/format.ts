@@ -30,8 +30,9 @@ export function formatPushLabel(push: PushTier): string {
 }
 
 export function formatWeekDate(week: number, year = 2027): string {
-  const base = new Date(Date.UTC(year, 0, 4)); // First Monday of 2027
-  base.setUTCDate(base.getUTCDate() + (week - 1) * 7);
+  const base = new Date(Date.UTC(year, 0, 4)); // First Monday of the season year
+  const weekInYear = ((week - 1) % 52 + 52) % 52;
+  base.setUTCDate(base.getUTCDate() + weekInYear * 7);
   return base.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
