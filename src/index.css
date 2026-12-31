@@ -1,0 +1,175 @@
+@import "tailwindcss";
+
+:root,
+[data-brand="wwe_raw"] {
+  --brand-canvas: #080607;
+  --brand-sidebar: #0e070a;
+  --brand-surface: #140b0e;
+  --brand-raised: #1f1016;
+  --brand-elevated: #29151d;
+  --brand-line: #411c27;
+  --brand-line-subtle: #2c131b;
+  --brand-track: #27131a;
+  --brand-accent: #d11932;
+  --brand-accent-hover: #e0223c;
+  --brand-accent-ink: #ffffff;
+  --brand-accent-text: #ff6b7e;
+  --brand-accent-muted: #e5485e;
+  --brand-ink: #f6f2f3;
+  --brand-body: #d8cdd0;
+  --brand-muted: #b6a2a9;
+  --brand-dim: #9a828b;
+  --brand-hero-glow: rgba(209, 25, 50, 0.24);
+  --brand-stripe: linear-gradient(90deg, #d11932 0%, #ff4d64 48%, #7f1d2c 100%);
+  --brand-pattern: repeating-linear-gradient(
+    -35deg,
+    rgba(209, 25, 50, 0.045) 0px,
+    rgba(209, 25, 50, 0.045) 2px,
+    transparent 2px,
+    transparent 18px
+  );
+}
+
+[data-brand="wwe_sd"] {
+  --brand-canvas: #060a13;
+  --brand-sidebar: #09101e;
+  --brand-surface: #0d1526;
+  --brand-raised: #14223d;
+  --brand-elevated: #1b2e52;
+  --brand-line: #223b68;
+  --brand-line-subtle: #172847;
+  --brand-track: #18294a;
+  --brand-accent: #1e55d3;
+  --brand-accent-hover: #2563eb;
+  --brand-accent-ink: #ffffff;
+  --brand-accent-text: #6ba8ff;
+  --brand-accent-muted: #4c8df6;
+  --brand-ink: #f1f5fc;
+  --brand-body: #cad6eb;
+  --brand-muted: #99acc9;
+  --brand-dim: #7c93b8;
+  --brand-hero-glow: rgba(37, 99, 235, 0.24);
+  --brand-stripe: linear-gradient(90deg, #1d4ed8 0%, #38bdf8 52%, #1e3a8a 100%);
+  --brand-pattern: repeating-linear-gradient(
+    115deg,
+    rgba(56, 189, 248, 0.04) 0px,
+    rgba(56, 189, 248, 0.04) 1px,
+    transparent 1px,
+    transparent 22px
+  );
+}
+
+[data-brand="aew"] {
+  --brand-canvas: #09090b;
+  --brand-sidebar: #0e0e12;
+  --brand-surface: #141418;
+  --brand-raised: #1d1d24;
+  --brand-elevated: #272730;
+  --brand-line: #3a3324;
+  --brand-line-subtle: #28241b;
+  --brand-track: #25231d;
+  --brand-accent: #d4a43e;
+  --brand-accent-hover: #e6b951;
+  --brand-accent-ink: #09090b;
+  --brand-accent-text: #e8ba54;
+  --brand-accent-muted: #c79b3b;
+  --brand-ink: #f5f4f0;
+  --brand-body: #d5d1c8;
+  --brand-muted: #aba69b;
+  --brand-dim: #8f897d;
+  --brand-hero-glow: rgba(212, 164, 62, 0.22);
+  --brand-stripe: linear-gradient(90deg, #b38324 0%, #f2c96b 50%, #7c5c18 100%);
+  --brand-pattern: radial-gradient(
+    circle at 88% 14%,
+    rgba(212, 164, 62, 0.09) 0%,
+    transparent 45%
+  );
+}
+
+@theme {
+  --font-display: "Barlow Condensed", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-brand-canvas: var(--brand-canvas);
+  --color-brand-sidebar: var(--brand-sidebar);
+  --color-brand-surface: var(--brand-surface);
+  --color-brand-raised: var(--brand-raised);
+  --color-brand-elevated: var(--brand-elevated);
+  --color-brand-line: var(--brand-line);
+  --color-brand-line-subtle: var(--brand-line-subtle);
+  --color-brand-track: var(--brand-track);
+  --color-brand-accent: var(--brand-accent);
+  --color-brand-accent-hover: var(--brand-accent-hover);
+  --color-brand-accent-ink: var(--brand-accent-ink);
+  --color-brand-accent-text: var(--brand-accent-text);
+  --color-brand-accent-muted: var(--brand-accent-muted);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-body: var(--brand-body);
+  --color-brand-muted: var(--brand-muted);
+  --color-brand-dim: var(--brand-dim);
+
+  --color-face: #22a06b;
+  --color-heel: #c84654;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--brand-canvas);
+    color: var(--brand-ink);
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--brand-accent-text);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.brand-top-stripe {
+  background: var(--brand-stripe);
+}
+
+.brand-atmosphere {
+  background-image:
+    radial-gradient(ellipse 75% 45% at 15% 0%, var(--brand-hero-glow), transparent 70%),
+    var(--brand-pattern);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

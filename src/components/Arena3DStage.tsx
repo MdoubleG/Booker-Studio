@@ -1,0 +1,857 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { VignetteShader } from 'three/addons/shaders/VignetteShader.js';
+import {
+  CameraPresetId,
+  ChoreographyFrame,
+  ChoreographyInput,
+  computeCameraRigTarget,
+  computeChoreographyPlan,
+  evaluateChoreographyMotion,
+  getBrandArenaPalette,
+} from '../game/arena3dDirector';
+import { getWrestlerPortrait } from '../game/catalog';
+import {
+  ArenaSponsorDeal,
+  BookedSegment,
+  CommentaryBeat,
+  PromotionId,
+  Wrestler,
+} from '../game/types';
+import { ArenaWorld, createArenaWorld } from './arena3d/arenaProps';
+import { createContactShadowTexture, TitantronRenderer } from './arena3d/arenaTextures';
+import {
+  createWrestlerRig,
+  disposeWrestlerRig,
+  updateRefereeRig,
+  updateWrestlerRig,
+  WrestlerRig,
+} from './arena3d/wrestlerRig';
+import { Camera, ChevronDown, ChevronUp, Eye, Flame, RotateCcw, Tv } from 'lucide-react';
+
+export interface Arena3DStageProps {
+  promotionId: PromotionId;
+  segment: BookedSegment;
+  participants: Wrestler[];
+  activeBeat: CommentaryBeat | null;
+  currentMinute: number;
+  plannedTotal: number;
+  liveHeat: number;
+  isPlaying: boolean;
+  audiblePaused: boolean;
+  segFinished: boolean;
+  managerName?: string;
+  isTitleMatch: boolean;
+  sponsorDeal?: ArenaSponsorDeal;
+  titleName?: string;
+  manualPyroKey?: number;
+  onFirePyro?: () => void;
+  onFinisherImpact?: () => void;
+  onSwitchToBroadcast?: () => void;
+}
+
+const CAMERA_OPTIONS: { id: CameraPresetId; label: string }[] = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'hard_cam', label: 'Hard' },
+  { id: 'ringside', label: 'Ringside' },
+  { id: 'ramp', label: 'Ramp' },
+  { id: 'corner', label: 'Corner' },
+  { id: 'overhead', label: 'Overhead' },
+];
+
+// Reusable module-scope math temporaries (zero per-frame allocations)
+const _camTargetPos = new THREE.Vector3();
+const _camLookTarget = new THREE.Vector3();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export function Arena3DStage({
+  promotionId,
+  segment,
+  participants,
+  activeBeat,
+  currentMinute,
+  plannedTotal,
+  liveHeat,
+  isPlaying,
+  audiblePaused,
+  segFinished,
+  managerName,
+  isTitleMatch,
+  sponsorDeal,
+  titleName,
+  manualPyroKey = 0,
+  onFirePyro,
+  onFinisherImpact,
+  onSwitchToBroadcast,
+}: Arena3DStageProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('auto');
+  const [manualOrbit, setManualOrbit] = useState(false);
+  const [hudCollapsed, setHudCollapsed] = useState(false);
+  const [cinemaClean, setCinemaClean] = useState(false);
+  const [webglError, setWebglError] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const [finisherBanner, setFinisherBanner] = useState<{ move: string; attacker: string } | null>(null);
+  const [flashVisible, setFlashVisible] = useState(false);
+  const finisherTimerRef = useRef<number>(0);
+  const flashTimerRef = useRef<number>(0);
+
+  const palette = useMemo(() => getBrandArenaPalette(promotionId), [promotionId]);
+
+  const choreographyInput: ChoreographyInput = useMemo(
+    () => ({
+      segment,
+      participants,
+      activeBeat,
+      currentMinute,
+      plannedTotal,
+      liveHeat,
+      isPlaying,
+      audiblePaused,
+      segFinished,
+      isTitleMatch,
+      sponsorDeal,
+    }),
+    [
+      segment,
+      participants,
+      activeBeat,
+      currentMinute,
+      plannedTotal,
+      liveHeat,
+      isPlaying,
+      audiblePaused,
+      segFinished,
+      isTitleMatch,
+      sponsorDeal,
+    ]
+  );
+
+  const choreography: ChoreographyFrame = useMemo(
+    () => computeChoreographyPlan(choreographyInput),
+    [choreographyInput]
+  );
+
+  // Refs synced to latest React props so WebGL initializes once & never tears down
+  const simRef = useRef({
+    choreographyInput,
+    choreography,
+    participants,
+    palette,
+    liveHeat,
+    isTitleMatch,
+    sponsorDeal,
+    titleName,
+    cameraPreset,
+    manualOrbit,
+    isPlaying,
+    manualPyroKey,
+    onFinisherImpact,
+  });
+  simRef.current = {
+    choreographyInput,
+    choreography,
+    participants,
+    palette,
+    liveHeat,
+    isTitleMatch,
+    sponsorDeal,
+    titleName,
+    cameraPreset,
+    manualOrbit,
+    isPlaying,
+    manualPyroKey,
+    onFinisherImpact,
+  };
+
+  const manualOrbitRef = useRef(manualOrbit);
+  manualOrbitRef.current = manualOrbit;
+
+  // Toggle HUD collapse with [H] key cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      if (e.key === 'h' || e.key === 'H') {
+        setHudCollapsed((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Initialize Three.js WebGL stage once inside dedicated empty mountRef container
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = detectSoftwareWebGL();
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError(true);
+      return;
+    }
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.94;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const rect = container.getBoundingClientRect();
+    const initW = Math.max(320, Math.floor(rect.width) || 800);
+    const initH = Math.max(240, Math.floor(rect.height) || 450);
+    renderer.setSize(initW, initH);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const onContextRestored = () => {
+      setContextLost(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#070A10');
+    scene.fog = new THREE.FogExp2('#070A10', 0.017);
+
+    // Mandatory studio environment reflections (hardware & software WebGL alike)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.45;
+    pmrem.dispose();
+
+    const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.25, 130);
+    camera.position.set(0, 5.4, 12.2);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.08;
+    controls.enablePan = false;
+    controls.minDistance = 4.2;
+    controls.maxDistance = 26;
+    controls.maxPolarAngle = Math.PI * 0.475;
+    controls.target.set(0, 2.0, -0.5);
+    controls.update();
+
+    const onControlStart = () => {
+      if (!manualOrbitRef.current) {
+        setManualOrbit(true);
+      }
+    };
+    controls.addEventListener('start', onControlStart);
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const titantron = new TitantronRenderer(maxAniso);
+    const contactShadowTex = createContactShadowTexture();
+
+    const initialSim = simRef.current;
+    const arenaWorld: ArenaWorld = createArenaWorld(
+      initialSim.palette,
+      titantron.texture,
+      maxAniso,
+      initialSim.isTitleMatch,
+      initialSim.sponsorDeal
+    );
+    scene.add(arenaWorld.root);
+
+    const rigs = new Map<string, WrestlerRig>();
+
+    // Instantiate dedicated live 3D Referee actor
+    const refereeRig = createWrestlerRig(null, contactShadowTex, {
+      isReferee: true,
+    });
+    scene.add(refereeRig.root);
+
+    let lastBrandSig = `${initialSim.palette.promotionId}|${initialSim.isTitleMatch}|${initialSim.sponsorDeal?.id ?? ''}`;
+    let shakeTrauma = 0;
+    let lastSpotKey = '';
+    let lastImpactKey = -1;
+    let lastFinisherKey = '';
+    let lastManualPyroSeen = initialSim.manualPyroKey ?? 0;
+    let slowMoTimer = 1;
+
+    const syncRigs = (actors: ChoreographyFrame['actors'], roster: Wrestler[]) => {
+      const neededIds = new Set(actors.map((a) => a.wrestlerId));
+      for (const [id, rig] of rigs.entries()) {
+        if (!neededIds.has(id)) {
+          scene.remove(rig.root);
+          disposeWrestlerRig(rig);
+          rigs.delete(id);
+        }
+      }
+      for (const act of actors) {
+        if (!rigs.has(act.wrestlerId)) {
+          const wrestler = roster.find((w) => w.id === act.wrestlerId);
+          if (!wrestler) continue;
+          const rig = createWrestlerRig(wrestler, contactShadowTex);
+          rig.root.position.set(act.position.x, act.position.y, act.position.z);
+          rig.root.rotation.y = act.yaw;
+          scene.add(rig.root);
+          rigs.set(act.wrestlerId, rig);
+        }
+      }
+    };
+
+    syncRigs(initialSim.choreography.actors, initialSim.participants);
+    titantron.update(
+      initialSim.palette,
+      initialSim.participants,
+      initialSim.choreography,
+      initialSim.liveHeat,
+      0,
+      initialSim.titleName
+    );
+
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let vignettePass: ShaderPass | null = null;
+    let outputPass: OutputPass | null = null;
+
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setSize(initW, initH);
+      composer.addPass(new RenderPass(scene, camera));
+
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.35, 0.86);
+      composer.addPass(bloomPass);
+
+      vignettePass = new ShaderPass(VignetteShader);
+      vignettePass.uniforms['offset'].value = 0.92;
+      vignettePass.uniforms['darkness'].value = 0.85;
+      composer.addPass(vignettePass);
+
+      outputPass = new OutputPass();
+      composer.addPass(outputPass);
+    }
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.max(320, Math.floor(entry.contentRect.width));
+      const h = Math.max(240, Math.floor(entry.contentRect.height));
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer?.setSize(w, h);
+      bloomPass?.resolution.set(w, h);
+    });
+    resizeObserver.observe(container);
+
+    let disposed = false;
+    let frameId = 0;
+    let lastMs = performance.now();
+    let elapsed = 0;
+    let tronTickAccum = 0;
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (!sync) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
+      gl.flush();
+      const poll = () => {
+        if (disposed) {
+          gl.deleteSync(sync);
+          return;
+        }
+        const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (status === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    const tick = () => {
+      if (disposed) return;
+
+      const now = performance.now();
+      const rawDt = Math.max((now - lastMs) / 1000, 0.001);
+      lastMs = now;
+      const dt = Math.min(rawDt, 0.05);
+      // Pose/camera damping tracks wall-clock deltas (up to 0.22s) so 10fps software WebGL stays synced with live clock
+      const poseDt = Math.min(rawDt, 0.22);
+      const sim = simRef.current;
+
+      // Apply brief impact slow-motion dilation smoothly
+      const stepTime = sim.isPlaying ? dt * slowMoTimer : dt * 0.25;
+      elapsed += stepTime;
+
+      // Update branding dynamically if promotion/title/sponsor changes between segments
+      const nextBrandSig = `${sim.palette.promotionId}|${sim.isTitleMatch}|${sim.sponsorDeal?.id ?? ''}`;
+      if (nextBrandSig !== lastBrandSig) {
+        lastBrandSig = nextBrandSig;
+        arenaWorld.updateBranding(sim.palette, sim.isTitleMatch, maxAniso, sim.sponsorDeal);
+      }
+
+      // Evaluate dynamic continuous sub-minute choreography & physics signals
+      const dynamicFrame = evaluateChoreographyMotion(
+        sim.choreography,
+        sim.choreographyInput,
+        elapsed
+      );
+      slowMoTimer = THREE.MathUtils.damp(
+        slowMoTimer,
+        dynamicFrame.motion.slowMoFactor,
+        10,
+        poseDt
+      );
+
+      // Sync wrestler rigs with current participants & spot state
+      syncRigs(dynamicFrame.actors, sim.participants);
+
+      const spotKey = `${dynamicFrame.spotLabel}|${dynamicFrame.spotTag}|${dynamicFrame.actors[0]?.pose ?? ''}`;
+      let spotChanged = false;
+      if (spotKey !== lastSpotKey) {
+        lastSpotKey = spotKey;
+        spotChanged = true;
+        if (dynamicFrame.impactShake > 0) {
+          shakeTrauma = Math.min(1, shakeTrauma + dynamicFrame.impactShake);
+        }
+      }
+      if (
+        dynamicFrame.motion.impactPulseKey > 0 &&
+        dynamicFrame.motion.impactPulseKey !== lastImpactKey
+      ) {
+        lastImpactKey = dynamicFrame.motion.impactPulseKey;
+        shakeTrauma = Math.min(1, shakeTrauma + (dynamicFrame.motion.finisherActive ? 0.58 : 0.36));
+      }
+
+      if (sim.manualPyroKey > lastManualPyroSeen) {
+        lastManualPyroSeen = sim.manualPyroKey;
+        shakeTrauma = Math.min(1, shakeTrauma + 0.34);
+        window.clearTimeout(flashTimerRef.current);
+        setFlashVisible(true);
+        flashTimerRef.current = window.setTimeout(() => setFlashVisible(false), 180);
+      }
+
+      // Transient Finisher Callout & Impact Flash (fires strictly on transition, never 60Hz)
+      const finKey = dynamicFrame.motion.finisherActive
+        ? `${dynamicFrame.motion.finisherMoveName}|${dynamicFrame.motion.impactPulseKey}|${sim.choreographyInput.currentMinute}`
+        : '';
+      if (finKey && finKey !== lastFinisherKey) {
+        lastFinisherKey = finKey;
+        const attIdx = dynamicFrame.motion.finisherAttackerIdx ?? 0;
+        const attackerName = sim.participants[attIdx]?.name ?? 'Superstar';
+        const moveName = dynamicFrame.motion.finisherMoveName ?? 'Finisher';
+        setFinisherBanner({ move: moveName, attacker: attackerName });
+        setFlashVisible(true);
+        sim.onFinisherImpact?.();
+        window.clearTimeout(flashTimerRef.current);
+        window.clearTimeout(finisherTimerRef.current);
+        flashTimerRef.current = window.setTimeout(() => setFlashVisible(false), 220);
+        finisherTimerRef.current = window.setTimeout(() => setFinisherBanner(null), 2200);
+      } else if (!finKey) {
+        lastFinisherKey = '';
+      }
+
+      shakeTrauma = Math.max(0, shakeTrauma - poseDt * 1.9);
+
+      for (const actor of dynamicFrame.actors) {
+        const rig = rigs.get(actor.wrestlerId);
+        if (rig) {
+          updateWrestlerRig(rig, actor, elapsed, poseDt);
+        }
+      }
+      updateRefereeRig(refereeRig, dynamicFrame.referee, elapsed, poseDt);
+
+      arenaWorld.update(
+        dt,
+        elapsed,
+        sim.liveHeat,
+        dynamicFrame.props,
+        dynamicFrame.impactShake,
+        sim.palette,
+        dynamicFrame.motion,
+        sim.manualPyroKey
+      );
+
+      // Update LED Titantron immediately on spot changes and at ~6Hz cadence
+      tronTickAccum += rawDt;
+      if (spotChanged || tronTickAccum >= 0.16) {
+        tronTickAccum = 0;
+        titantron.update(
+          sim.palette,
+          sim.participants,
+          dynamicFrame,
+          sim.liveHeat,
+          Math.floor(elapsed * 6),
+          sim.titleName
+        );
+      }
+
+      // Camera Director glide (canceled automatically while user drags OrbitControls)
+      if (!sim.manualOrbit) {
+        const activePreset =
+          sim.cameraPreset === 'auto' ? dynamicFrame.autoCamera : sim.cameraPreset;
+        const camRig = computeCameraRigTarget(activePreset, dynamicFrame, elapsed);
+
+        const shakeMag = shakeTrauma * shakeTrauma * 0.22;
+        const sx = shakeMag > 0.001 ? Math.sin(elapsed * 43) * shakeMag : 0;
+        const sy = shakeMag > 0.001 ? Math.cos(elapsed * 37) * shakeMag : 0;
+
+        _camTargetPos.set(camRig.position.x + sx, camRig.position.y + sy, camRig.position.z);
+        _camLookTarget.set(camRig.lookAt.x, camRig.lookAt.y, camRig.lookAt.z);
+
+        const camLerp = 1 - Math.exp(-4.2 * poseDt);
+        camera.position.lerp(_camTargetPos, camLerp);
+        controls.target.lerp(_camLookTarget, camLerp);
+        const nextFov = THREE.MathUtils.damp(camera.fov, camRig.fov, 5.0, poseDt);
+        if (Math.abs(nextFov - camera.fov) > 0.02) {
+          camera.fov = nextFov;
+          camera.updateProjectionMatrix();
+        }
+      }
+
+      controls.update();
+      if (!isSoftwareGl && composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (isSoftwareGl) {
+      frameId = window.setTimeout(tick, 16);
+    } else {
+      frameId = requestAnimationFrame(tick);
+    }
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      clearTimeout(finisherTimerRef.current);
+      clearTimeout(flashTimerRef.current);
+      resizeObserver.disconnect();
+      controls.removeEventListener('start', onControlStart);
+      controls.dispose();
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+
+      for (const rig of rigs.values()) {
+        disposeWrestlerRig(rig);
+      }
+      rigs.clear();
+      disposeWrestlerRig(refereeRig);
+      arenaWorld.dispose();
+      titantron.dispose();
+      contactShadowTex.dispose();
+      envTex.dispose();
+      bloomPass?.dispose();
+      vignettePass?.dispose();
+      outputPass?.dispose();
+      composer?.dispose();
+      renderer.dispose();
+    };
+  }, []);
+
+  const lowerActor = participants[choreography.lowerThirdActorIndex] ?? participants[0] ?? null;
+  const lowerPortrait = lowerActor ? getWrestlerPortrait(lowerActor) : null;
+  const activeCameraLabel =
+    cameraPreset === 'auto'
+      ? `AUTO · ${choreography.autoCamera.replace('_', ' ').toUpperCase()}`
+      : cameraPreset.replace('_', ' ').toUpperCase();
+
+  if (webglError) {
+    return (
+      <div
+        data-testid="arena-3d-fallback"
+        className="rounded-lg border border-brand-line bg-brand-canvas p-8 text-center space-y-3 min-h-[360px] flex flex-col items-center justify-center"
+      >
+        <div className="font-display text-2xl font-bold text-brand-ink">
+          3D Broadcast Renderer Unavailable
+        </div>
+        <p className="text-xs text-brand-muted max-w-md">
+          Hardware or software WebGL could not initialize on this browser tab. Switch to TV Broadcast mode for instant play-by-play cards.
+        </p>
+        {onSwitchToBroadcast && (
+          <button
+            type="button"
+            onClick={onSwitchToBroadcast}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-brand-accent hover:bg-brand-accent-hover text-brand-accent-ink text-xs font-semibold cursor-pointer"
+          >
+            <Tv className="h-3.5 w-3.5" />
+            Switch to TV Broadcast View
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="arena-3d-stage"
+      data-camera-mode={cameraPreset}
+      data-auto-angle={choreography.autoCamera}
+      data-spot-pose={choreography.actors[0]?.pose ?? 'idle'}
+      data-hud-collapsed={hudCollapsed ? 'true' : 'false'}
+      data-pyro-active={choreography.props.pyroActive || manualPyroKey > 0 ? 'true' : 'false'}
+      data-finisher-active={finisherBanner ? 'true' : 'false'}
+      className="relative w-full h-[360px] sm:h-[440px] lg:h-[480px] rounded-lg border border-brand-line bg-brand-canvas overflow-hidden select-none"
+    >
+      {/* Dedicated Empty WebGL Mount Container */}
+      <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+
+      {/* Brief Warm Gold Impact / Pyro Flash Pulse (solid alpha only, zero backdrop-blur) */}
+      {flashVisible && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 55%, rgba(253,224,71,0.34) 0%, rgba(251,146,60,0.12) 48%, rgba(0,0,0,0) 78%)',
+          }}
+        />
+      )}
+
+      {/* Dramatic Finisher Impact Callout Banner */}
+      {!cinemaClean && finisherBanner && (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-10 px-4 py-1.5 rounded border border-[#FDE047] bg-[#0B0E14]/92 text-center shadow-lg">
+          <div className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#FDE047]">
+            Finisher Impact
+          </div>
+          <div className="font-display text-lg sm:text-xl font-extrabold italic tracking-wide text-white leading-tight whitespace-nowrap">
+            {finisherBanner.attacker} — {finisherBanner.move}!
+          </div>
+        </div>
+      )}
+
+      {/* Top-Left Minimal Static Broadcast Bug + Lower-Third Stack (zero overlap) */}
+      {!cinemaClean && (
+        <div className="pointer-events-none absolute top-3 left-3 flex flex-col items-start gap-1.5 max-w-[70%]">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-brand-canvas/90 border border-brand-line max-w-full">
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider shrink-0 ${
+                audiblePaused
+                  ? 'bg-brand-accent text-brand-accent-ink'
+                  : segFinished
+                    ? 'bg-[#22A06B] text-[#0B0E14]'
+                    : 'bg-[#C84654] text-[#F2F5FA]'
+              }`}
+            >
+              {audiblePaused ? 'AUDIBLE' : segFinished ? 'FINAL' : 'LIVE'}
+            </span>
+            <span className="font-display text-sm font-bold tracking-wide text-brand-ink truncate">
+              {palette.label}
+            </span>
+            <span className="font-mono-num text-[11px] text-brand-accent-text border-l border-brand-line pl-2 shrink-0">
+              {currentMinute}&apos;/{plannedTotal}&apos;
+            </span>
+          </div>
+          {(titleName || sponsorDeal || managerName) && (
+            <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1 rounded bg-brand-canvas/88 border border-brand-line text-[11px] text-brand-muted">
+              {titleName && <span className="text-brand-accent-text font-semibold">{titleName}</span>}
+              {sponsorDeal && <span>Presented by {sponsorDeal.brandName}</span>}
+              {managerName && <span>Ringside: {managerName}</span>}
+            </div>
+          )}
+          {lowerActor && choreography.lowerThirdMode && (
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-brand-canvas/92 border border-brand-line-strong max-w-[250px]">
+              <div className="h-8 w-8 rounded overflow-hidden border border-brand-accent bg-brand-elevated shrink-0 flex items-center justify-center">
+                {lowerPortrait ? (
+                  <img
+                    src={lowerPortrait}
+                    alt={lowerActor.name}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover object-top"
+                  />
+                ) : (
+                  <span className="font-display text-xs font-bold text-brand-accent-text">
+                    {lowerActor.monogram}
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[9px] font-bold uppercase tracking-wider text-brand-accent-text truncate">
+                  {choreography.lowerThirdMode === 'cashin'
+                    ? 'Money in the Bank Cash-In'
+                    : choreography.lowerThirdMode === 'turn'
+                      ? 'Alignment Turn'
+                      : choreography.lowerThirdMode === 'finish'
+                        ? isTitleMatch
+                          ? 'Championship Decision'
+                          : 'Segment Winner'
+                        : choreography.lowerThirdMode === 'entrance'
+                          ? 'Making Way to the Ring'
+                          : 'In the Squared Circle'}
+                </div>
+                <div className="font-display text-sm font-bold leading-tight text-brand-ink truncate">
+                  {lowerActor.name}
+                </div>
+                <div className="text-[10px] text-brand-muted truncate">
+                  {lowerActor.alignment.toUpperCase()} · {lowerActor.style} · {lowerActor.finisher}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Right Camera & Spot Readout + Cinema Clean Toggle */}
+      <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-1.5 max-w-[52%]">
+        {!cinemaClean && (
+          <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded bg-brand-canvas/90 border border-brand-line text-[11px] min-w-0">
+            <span className="hidden xl:inline font-mono-num text-brand-muted shrink-0">
+              {activeCameraLabel}
+            </span>
+            <span className="text-brand-accent-text font-semibold xl:border-l xl:border-brand-line xl:pl-2 whitespace-nowrap">
+              {choreography.spotLabel}
+            </span>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setCinemaClean((c) => !c)}
+          aria-label={cinemaClean ? 'Show broadcast overlays' : 'Cinema clean view'}
+          title={cinemaClean ? 'Show overlays' : 'Cinema clean view'}
+          className="pointer-events-auto inline-flex items-center gap-1 px-2 py-1 rounded bg-brand-canvas/90 border border-brand-line text-[11px] text-brand-muted hover:text-brand-ink hover:border-brand-accent cursor-pointer"
+        >
+          <Eye className="h-3.5 w-3.5" />
+          <span className="hidden md:inline">{cinemaClean ? 'Overlays' : 'Clean'}</span>
+        </button>
+      </div>
+
+      {/* Context-Lost Recovery Banner */}
+      {contextLost && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-brand-canvas/85">
+          <div className="px-4 py-2 rounded border border-brand-accent bg-brand-surface text-xs text-brand-ink">
+            Restoring 3D Arena WebGL context...
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Bottom Camera Control Dock (wraps cleanly on narrow mobile viewports) */}
+      {!cinemaClean && (
+        <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 w-[calc(100%-0.75rem)] max-w-[96%]">
+          <button
+            type="button"
+            onClick={() => setHudCollapsed((h) => !h)}
+            aria-expanded={!hudCollapsed}
+            aria-label={hudCollapsed ? 'Show 3D camera controls' : 'Hide 3D camera controls'}
+            className="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-brand-canvas/92 border border-brand-line text-[10px] font-medium text-brand-muted hover:text-brand-ink hover:border-brand-accent cursor-pointer whitespace-nowrap"
+          >
+            {hudCollapsed ? (
+              <>
+                <ChevronUp className="h-3 w-3" />
+                <span>Cameras [H]</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3 w-3" />
+                <span>Hide Dock [H]</span>
+              </>
+            )}
+          </button>
+
+          {!hudCollapsed && (
+            <div
+              className="pointer-events-auto flex flex-wrap justify-center items-center gap-1 px-2 py-1 rounded-md bg-brand-canvas/92 border border-brand-line max-w-full"
+              role="group"
+              aria-label="3D Arena camera angles"
+            >
+              <span className="inline-flex items-center px-1 text-[10px] text-brand-muted shrink-0">
+                <Camera className="h-3 w-3 text-brand-accent-text" />
+              </span>
+              {CAMERA_OPTIONS.map((opt) => {
+                const active = cameraPreset === opt.id && !manualOrbit;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setCameraPreset(opt.id);
+                      setManualOrbit(false);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-brand-accent text-brand-accent-ink font-semibold'
+                        : 'bg-brand-surface text-brand-muted hover:text-brand-ink border border-brand-line'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+              {onFirePyro && (
+                <button
+                  type="button"
+                  onClick={onFirePyro}
+                  aria-label="Fire arena pyro"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-[#B45309] hover:bg-[#D97706] text-[#FFFBEB] border border-[#FBBF24] cursor-pointer whitespace-nowrap shrink-0 ml-0.5 transition-colors"
+                >
+                  <Flame className="h-3 w-3" />
+                  <span>Pyro</span>
+                </button>
+              )}
+              {manualOrbit && (
+                <button
+                  type="button"
+                  onClick={() => setManualOrbit(false)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-brand-elevated border border-brand-accent text-brand-accent-text cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

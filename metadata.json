@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix BOOKER",
+  "description": "Deep pro wrestling promotion management simulator featuring roster booking, contract negotiations, storylines, rivalries, championships, financial ledgers, and live tactical match simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
