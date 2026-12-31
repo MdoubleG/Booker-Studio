@@ -257,6 +257,7 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
       varianceDelta: est.varianceDelta,
       turnWrestlerIds: seg.turnWrestlerIds ? [...seg.turnWrestlerIds] : undefined,
       isCashIn: seg.isCashIn,
+      isMainEvent: seg.isMainEvent,
     };
   };
 

@@ -905,12 +905,13 @@ export function calculateShowMetrics(
   }
 
   // Weight main event strongly (classic wrestling rule: fans remember the main event)
+  const hasExplicitMainEvent = segmentResults.some((s) => s.isMainEvent);
   let weightedSum = 0;
   let weightTotal = 0;
   segmentResults.forEach((seg, idx) => {
-    const isLast = idx === segmentResults.length - 1;
+    const isMain = hasExplicitMainEvent ? Boolean(seg.isMainEvent) : idx === segmentResults.length - 1;
     const isOpener = idx === 0;
-    const weight = isLast ? 2.2 : isOpener ? 1.2 : 1.0;
+    const weight = isMain ? 2.2 : isOpener ? 1.2 : 1.0;
     weightedSum += seg.rating * weight;
     weightTotal += weight;
   });
