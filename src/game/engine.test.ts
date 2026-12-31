@@ -910,3 +910,85 @@ test('TV network deals, arena sponsor objectives, alignment turns, and MITB cash
   );
 });
 
+test('starter RAW inbox options execute effects and all inbox cash mutations log to ledger with balance guards', () => {
+  const base = createInitialState('wwe_raw');
+
+  // 1. free_shirt (-$5k, +5,000 fans, ledger recorded)
+  const afterShirt = resolveInboxDecision(base, 'm_funny_pyro', 'free_shirt');
+  assert.equal(afterShirt.balance, base.balance - 5000);
+  assert.equal(afterShirt.fanBase, base.fanBase + 5000);
+  assert.equal(afterShirt.ledger.length, base.ledger.length + 1);
+  assert.equal(afterShirt.ledger[0].expense, 5000);
+  assert.equal(afterShirt.ledger[0].balanceAfter, afterShirt.balance);
+
+  // 2. ignore_fans (zero cost, specific resolution note)
+  const afterIgnore = resolveInboxDecision(base, 'm_funny_pyro', 'ignore_fans');
+  assert.equal(afterIgnore.balance, base.balance);
+  assert.equal(afterIgnore.ledger.length, base.ledger.length);
+  assert.notEqual(afterIgnore.inbox.find((m) => m.id === 'm_funny_pyro')?.resolutionNote, 'Decision recorded.');
+
+  // 3. upgrade_catering (-$12k, +8 morale across entire roster, ledger recorded)
+  const lowMoraleBase = {
+    ...base,
+    roster: base.roster.map((w) => ({ ...w, morale: 70 })),
+  };
+  const afterCatering = resolveInboxDecision(lowMoraleBase, 'm_funny_catering', 'upgrade_catering');
+  assert.equal(afterCatering.balance, lowMoraleBase.balance - 12000);
+  assert.ok(afterCatering.roster.every((w) => w.morale === 78));
+  assert.equal(afterCatering.ledger.length, lowMoraleBase.ledger.length + 1);
+  assert.equal(afterCatering.ledger[0].expense, 12000);
+
+  // 4. tough_love (zero cost, -4 morale across entire roster)
+  const afterTough = resolveInboxDecision(lowMoraleBase, 'm_funny_catering', 'tough_love');
+  assert.equal(afterTough.balance, lowMoraleBase.balance);
+  assert.ok(afterTough.roster.every((w) => w.morale === 66));
+
+  // 5. promo_blitz records ledger entry
+  const afterBlitz = resolveInboxDecision(base, 'm_raw_net', 'promo_blitz');
+  assert.equal(afterBlitz.balance, base.balance - 60000);
+  assert.equal(afterBlitz.ledger.length, base.ledger.length + 1);
+  assert.equal(afterBlitz.ledger[0].expense, 60000);
+
+  // 6. bonus_pay, faction_summit, grassroots record ledger & guard insufficient funds
+  const syntheticInbox = [
+    {
+      id: 'm_bonus', week: 1, sender: 'Star', role: 'Talent', subject: 'Bonus',
+      body: '', category: 'talent' as const, read: false, resolved: false, relatedWrestlerId: 'raw_gunther',
+    },
+    {
+      id: 'm_summit', week: 1, sender: 'Agent', role: 'Faction', subject: 'Summit',
+      body: '', category: 'talent' as const, read: false, resolved: false, relatedWrestlerId: 'raw_finn',
+    },
+    {
+      id: 'm_grass', week: 1, sender: 'PR', role: 'Finance', subject: 'Event',
+      body: '', category: 'finance' as const, read: false, resolved: false,
+    },
+  ];
+  const rich = { ...base, inbox: [...syntheticInbox, ...base.inbox] };
+  const s1 = resolveInboxDecision(rich, 'm_bonus', 'bonus_pay');
+  assert.equal(s1.balance, rich.balance - 25000);
+  assert.equal(s1.ledger.length, rich.ledger.length + 1);
+
+  const s2 = resolveInboxDecision(s1, 'm_summit', 'faction_summit');
+  assert.equal(s2.balance, s1.balance - 10000);
+  assert.equal(s2.ledger.length, s1.ledger.length + 1);
+
+  const s3 = resolveInboxDecision(s2, 'm_grass', 'grassroots');
+  assert.equal(s3.balance, s2.balance - 25000);
+  assert.equal(s3.ledger.length, s2.ledger.length + 1);
+
+  // Insufficient funds guard skips balance deduction & morale/chem gain
+  const broke = { ...rich, balance: 1000 };
+  const brokeSummit = resolveInboxDecision(broke, 'm_summit', 'faction_summit');
+  assert.equal(brokeSummit.balance, 1000);
+  assert.equal(brokeSummit.ledger.length, broke.ledger.length);
+  assert.match(brokeSummit.inbox.find((m) => m.id === 'm_summit')?.resolutionNote ?? '', /insufficient/i);
+
+  const brokeGrass = resolveInboxDecision(broke, 'm_grass', 'grassroots');
+  assert.equal(brokeGrass.balance, 1000);
+  assert.match(brokeGrass.inbox.find((m) => m.id === 'm_grass')?.resolutionNote ?? '', /insufficient/i);
+
+  const brokeShirt = resolveInboxDecision(broke, 'm_funny_pyro', 'free_shirt');
+  assert.equal(brokeShirt.balance, 1000);
+  assert.equal(brokeShirt.fanBase, broke.fanBase);
+});

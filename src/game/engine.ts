@@ -1864,18 +1864,60 @@ export function resolveInboxDecision(
   let note = 'Decision recorded.';
   const target = msg.relatedWrestlerId ? next.roster.find((r) => r.id === msg.relatedWrestlerId) : undefined;
 
+  let ledger = state.ledger;
+  const chargeExpense = (amount: number, label: string): boolean => {
+    if (next.balance < amount) return false;
+    next.balance -= amount;
+    ledger = [
+      {
+        week: state.week,
+        label,
+        revenue: 0,
+        expense: amount,
+        net: -amount,
+        balanceAfter: next.balance,
+      },
+      ...ledger,
+    ];
+    return true;
+  };
+
   if (optionId === 'hype_main') {
     const first = next.storylines.find((s) => s.active);
     if (first) first.heat = clamp(first.heat + 8, 0, 100);
     note = 'Spotlighted the World Title rivalry (+8 heat).';
   } else if (optionId === 'promo_blitz') {
-    if (next.balance >= 60000) {
-      next.balance -= 60000;
+    if (chargeExpense(60000, 'Inbox: Ad Blitz')) {
       next.fanBase += 45000;
       note = 'Launched ad blitz (-$60,000, +45,000 fans).';
     } else {
       note = 'Insufficient budget for ad blitz.';
     }
+  } else if (optionId === 'free_shirt') {
+    if (chargeExpense(5000, 'Inbox: Fan Merch Pack')) {
+      next.fanBase += 5000;
+      note = 'Sent free merch packs to front-row fans (-$5,000, +5,000 fans).';
+    } else {
+      note = 'Insufficient budget for fan merch packs.';
+    }
+  } else if (optionId === 'ignore_fans') {
+    note = 'Brushed off front-row complaints (zero cost · classic heel attitude).';
+  } else if (optionId === 'upgrade_catering') {
+    if (chargeExpense(12000, 'Inbox: Catering Upgrade')) {
+      next.roster = next.roster.map((w) => ({
+        ...w,
+        morale: clamp(w.morale + 8, 1, 100),
+      }));
+      note = 'Upgraded backstage catering (-$12,000, +8 morale roster-wide).';
+    } else {
+      note = 'Insufficient budget to upgrade catering.';
+    }
+  } else if (optionId === 'tough_love') {
+    next.roster = next.roster.map((w) => ({
+      ...w,
+      morale: clamp(w.morale - 4, 1, 100),
+    }));
+    note = 'Kept the damp muffins (-4 morale roster-wide · builds grit).';
   } else if (optionId === 'reassure' && target) {
     target.morale = clamp(target.morale + 12, 1, 100);
     note = 'Reassured talent (+12 morale).';
@@ -1889,8 +1931,7 @@ export function resolveInboxDecision(
     target.popularity = clamp(target.popularity + 3, 1, 100);
     note = `Elevated ${target.name} to ${target.push.replace('_', ' ')} (+14 morale, +3 pop).`;
   } else if (optionId === 'bonus_pay' && target) {
-    if (next.balance >= 25000) {
-      next.balance -= 25000;
+    if (chargeExpense(25000, `Inbox: Talent Bonus (${target.name})`)) {
       target.morale = clamp(target.morale + 12, 1, 100);
       note = `Issued $25,000 bonus to ${target.name} (+12 morale).`;
     } else {
@@ -1908,12 +1949,15 @@ export function resolveInboxDecision(
     target.morale = clamp(target.morale + 10, 1, 100);
     note = `Gave ${target.name} a paid week off (+10 morale).`;
   } else if (optionId === 'faction_summit' && target) {
-    if (next.balance >= 10000) next.balance -= 10000;
-    target.morale = clamp(target.morale + 8, 1, 100);
-    next.factions = (next.factions ?? []).map((f) =>
-      f.memberIds.includes(target.id) ? { ...f, chemistry: clamp(f.chemistry + 6, 20, 100) } : f
-    );
-    note = 'Hosted team summit (+6 faction chemistry, +8 morale).';
+    if (chargeExpense(10000, `Inbox: Team Summit (${target.name})`)) {
+      target.morale = clamp(target.morale + 8, 1, 100);
+      next.factions = (next.factions ?? []).map((f) =>
+        f.memberIds.includes(target.id) ? { ...f, chemistry: clamp(f.chemistry + 6, 20, 100) } : f
+      );
+      note = 'Hosted team summit (-$10,000, +6 faction chemistry, +8 morale).';
+    } else {
+      note = 'Insufficient budget to host team summit.';
+    }
   } else if (optionId === 'tease_split' && target) {
     target.momentum = clamp(target.momentum + 10, 1, 100);
     note = 'Turned backstage friction into TV tension (+10 momentum).';
@@ -1921,16 +1965,18 @@ export function resolveInboxDecision(
     target.morale = clamp(target.morale - 5, 1, 100);
     note = 'Stayed hands-off on locker-room friction (-5 morale).';
   } else if (optionId === 'grassroots') {
-    if (next.balance >= 25000) {
-      next.balance -= 25000;
+    if (chargeExpense(25000, 'Inbox: Grassroots Fan Event')) {
       next.fanBase += 20000;
       next.prestige = clamp(next.prestige + 3, 1, 100);
       note = 'Hosted fan event (-$25,000, +20,000 fans, +3 prestige).';
+    } else {
+      note = 'Insufficient budget for grassroots fan event.';
     }
   } else if (optionId === 'stay_lean') {
     note = 'Kept cash reserves untouched.';
   }
 
+  next.ledger = ledger;
   next.inbox = next.inbox.map((m) =>
     m.id === messageId ? { ...m, read: true, resolved: true, resolutionNote: note } : m
   );
