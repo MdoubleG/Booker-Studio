@@ -123,6 +123,10 @@ export function adaptMixamoClip(
   const adaptedTracks: THREE.KeyframeTrack[] = [];
 
   for (const rawTrack of sourceClip.tracks) {
+    if (rawTrack.name.includes('.morphTargetInfluences')) {
+      removedReferenceTracks++;
+      continue;
+    }
     if (stripRef && rawTrack.name.startsWith('mixamorigReference.')) {
       removedReferenceTracks++;
       continue;

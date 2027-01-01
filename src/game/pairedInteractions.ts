@@ -11,7 +11,10 @@ export type PairedInteractionKind =
   | 'collar_tie_reversal'
   | 'ddt_pin_drama'
   | 'strike_block_counter'
-  | 'submission_rope_escape';
+  | 'submission_rope_escape'
+  | 'bodyslam_grounded_assault'
+  | 'irish_whip_shoulder_tackle'
+  | 'finisher_nearfall_drama';
 
 export type PairedPhase = 'approach' | 'execute' | 'impact' | 'reversal' | 'sell' | 'follow_through';
 
@@ -359,6 +362,303 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
       fovPulse: 0,
       motionPatch: {},
       isReversal: false,
+    };
+  }
+
+  if (kind === 'bodyslam_grounded_assault') {
+    // 0.00..0.28: Closing in & scooping opponent off the canvas
+    if (loop < 0.28) {
+      const p = smoothstep(loop / 0.28);
+      const aPos: Vec3Tuple = { x: lerp(-1.15, -0.34, p), y: RING_MAT_Y, z: 0.04 };
+      const dPos: Vec3Tuple = { x: lerp(0.95, 0.28, p), y: RING_MAT_Y, z: -0.02 };
+      return {
+        phase: 'approach',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: faceYaw(aPos, dPos),
+        defenderYaw: faceYaw(dPos, aPos),
+        attackerPose: p < 0.5 ? 'lockup' : 'suplex_lift',
+        defenderPose: p < 0.5 ? 'stagger_hit' : 'lifted_victim',
+        spotLabel: 'SCOOPING UP FOR A THUNDEROUS BODY SLAM!',
+        autoCamera: 'hard_cam',
+        fovPulse: 2,
+        motionPatch: {},
+        isReversal: false,
+      };
+    }
+
+    // 0.28..0.54: Overhead hoist & crashing body slam!
+    if (loop < 0.54) {
+      const p = smoothstep((loop - 0.28) / 0.26);
+      const liftArc = Math.sin(p * Math.PI);
+      const slamHit = p > 0.72;
+      const aPos: Vec3Tuple = { x: -0.32, y: RING_MAT_Y, z: 0.02 };
+      const dPos: Vec3Tuple = {
+        x: lerp(0.28, 0.52, p),
+        y: RING_MAT_Y + liftArc * 1.05,
+        z: 0.02,
+      };
+      return {
+        phase: slamHit ? 'impact' : 'execute',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: Math.PI * 0.5,
+        defenderYaw: -Math.PI * 0.5,
+        attackerPose: slamHit ? 'suplex_slam' : 'powerbomb_lift',
+        defenderPose: slamHit ? 'mat_sell' : 'lifted_victim',
+        spotLabel: slamHit ? 'CRASHING BODY SLAM TO THE CANVAS!' : 'HOISTED HIGH OVERHEAD!',
+        autoCamera: 'ringside',
+        fovPulse: slamHit ? 6 : 3,
+        motionPatch: slamHit
+          ? {
+              matRecoil: 0.88,
+              slowMoFactor: 0.52,
+              impactPoint: { x: dPos.x, y: RING_MAT_Y, z: dPos.z },
+              impactPulseKey: beatId * 10 + 11,
+            }
+          : {},
+        isReversal: false,
+      };
+    }
+
+    // 0.54..0.80: Grounded assault / kneeling cover pressure!
+    if (loop < 0.8) {
+      const aPos: Vec3Tuple = { x: -0.08, y: RING_MAT_Y, z: 0.08 };
+      const dPos: Vec3Tuple = { x: 0.54, y: RING_MAT_Y, z: 0.04 };
+      return {
+        phase: 'sell',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: Math.PI * 0.5,
+        defenderYaw: -Math.PI * 0.5,
+        attackerPose: 'pin_cover',
+        defenderPose: 'mat_sell',
+        spotLabel: 'RELENTLESS GROUND PRESSURE!',
+        autoCamera: 'ringside',
+        fovPulse: 2,
+        motionPatch: {},
+        isReversal: false,
+      };
+    }
+
+    // 0.80..1.00: Defender rolls out & fights back to feet
+    const p = smoothstep((loop - 0.8) / 0.2);
+    const aPos: Vec3Tuple = { x: lerp(-0.08, -0.82, p), y: RING_MAT_Y, z: -0.1 };
+    const dPos: Vec3Tuple = { x: lerp(0.54, 0.96, p), y: RING_MAT_Y, z: 0.1 };
+    return {
+      phase: 'follow_through',
+      attackerPos: aPos,
+      defenderPos: dPos,
+      attackerYaw: faceYaw(aPos, dPos),
+      defenderYaw: faceYaw(dPos, aPos),
+      attackerPose: 'ready_stance',
+      defenderPose: 'kickout',
+      spotLabel: 'FIGHTING BACK TO A VERTICAL BASE!',
+      autoCamera: 'hard_cam',
+      fovPulse: 1,
+      motionPatch: {},
+      isReversal: false,
+    };
+  }
+
+  if (kind === 'irish_whip_shoulder_tackle') {
+    // 0.00..0.24: Lockup into Irish whip launch
+    if (loop < 0.24) {
+      const p = smoothstep(loop / 0.24);
+      const aPos: Vec3Tuple = { x: lerp(-0.92, -0.46, p), y: RING_MAT_Y, z: 0 };
+      const dPos: Vec3Tuple = { x: lerp(0.78, 0.22, p), y: RING_MAT_Y, z: 0 };
+      return {
+        phase: 'approach',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: Math.PI * 0.5,
+        defenderYaw: -Math.PI * 0.5,
+        attackerPose: p < 0.6 ? 'lockup' : 'suplex_slam',
+        defenderPose: 'lockup',
+        spotLabel: 'WHIPPED HARD INTO THE FAR ROPES!',
+        autoCamera: 'hard_cam',
+        fovPulse: 1,
+        motionPatch: {},
+        isReversal: false,
+      };
+    }
+
+    // 0.24..0.52: Defender rebounds off right ropes with proper forward heading!
+    if (loop < 0.52) {
+      const p = (loop - 0.24) / 0.28;
+      const bounce = p < 0.58 ? smoothstep(p / 0.58) : 1 - smoothstep((p - 0.58) / 0.42);
+      const aPos: Vec3Tuple = { x: lerp(-0.46, -1.28, smoothstep(p)), y: RING_MAT_Y, z: 0 };
+      const dPos: Vec3Tuple = { x: lerp(0.22, 2.08, bounce), y: RING_MAT_Y, z: 0 };
+      return {
+        phase: 'execute',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: Math.PI * 0.5,
+        defenderYaw: p < 0.58 ? Math.PI * 0.5 : -Math.PI * 0.5,
+        attackerPose: 'ready_stance',
+        defenderPose: 'irish_whip_run',
+        spotLabel: 'BUILDING MOMENTUM OFF THE ROPES!',
+        autoCamera: 'hard_cam',
+        fovPulse: 2,
+        motionPatch:
+          p > 0.48 && p < 0.72
+            ? { ropeDeflectSide: 'right', ropeDeflectAmp: Math.sin(((p - 0.48) / 0.24) * Math.PI) * 0.45 }
+            : {},
+        isReversal: false,
+      };
+    }
+
+    // 0.52..0.78: High-speed collision — powerhouse shoulder tackle / lariat!
+    if (loop < 0.78) {
+      const p = smoothstep((loop - 0.52) / 0.26);
+      const hit = p > 0.48;
+      const aPos: Vec3Tuple = { x: lerp(-1.28, hit ? 0.18 : -0.22, p), y: RING_MAT_Y, z: 0 };
+      const dPos: Vec3Tuple = {
+        x: lerp(1.55, hit ? 1.38 : 0.26, p),
+        y: RING_MAT_Y + (hit ? Math.sin(((p - 0.48) / 0.52) * Math.PI) * 0.58 : 0),
+        z: hit ? 0.12 : 0,
+      };
+      return {
+        phase: hit ? 'impact' : 'execute',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: Math.PI * 0.5,
+        defenderYaw: -Math.PI * 0.5,
+        attackerPose: input.attackerStyle === 'Powerhouse' || input.attackerStyle === 'Brawler' ? 'spear_lunge' : 'clothesline',
+        defenderPose: hit ? 'mat_sell' : 'irish_whip_run',
+        spotLabel: hit ? 'EXPLOSIVE SHOULDER TACKLE COLLISION!' : 'MEETING AT FULL SPEED!',
+        autoCamera: 'ringside',
+        fovPulse: hit ? 6 : 3,
+        motionPatch: hit
+          ? {
+              matRecoil: 0.84,
+              slowMoFactor: 0.50,
+              impactPoint: { x: dPos.x, y: RING_MAT_Y + 0.4, z: dPos.z },
+              impactPulseKey: beatId * 10 + 12,
+            }
+          : {},
+        isReversal: false,
+      };
+    }
+
+    // 0.78..1.00: Attacker taunts the crowd while defender sells on the mat
+    const p = smoothstep((loop - 0.78) / 0.22);
+    const aPos: Vec3Tuple = { x: lerp(0.18, -0.58, p), y: RING_MAT_Y, z: -0.18 };
+    const dPos: Vec3Tuple = { x: 1.38, y: RING_MAT_Y, z: 0.14 };
+    return {
+      phase: 'follow_through',
+      attackerPos: aPos,
+      defenderPos: dPos,
+      attackerYaw: faceYaw(aPos, dPos),
+      defenderYaw: faceYaw(dPos, aPos),
+      attackerPose: p < 0.75 ? 'taunt' : 'ready_stance',
+      defenderPose: p > 0.72 ? 'kickout' : 'mat_sell',
+      spotLabel: 'FIRED UP FOR THE ARENA CROWD!',
+      autoCamera: 'hard_cam',
+      fovPulse: 2,
+      motionPatch: {},
+      isReversal: false,
+    };
+  }
+
+  if (kind === 'finisher_nearfall_drama') {
+    // 0.00..0.28: Predator stalking while opponent rises staggered
+    if (loop < 0.28) {
+      const p = smoothstep(loop / 0.28);
+      const aPos: Vec3Tuple = { x: lerp(-1.25, -0.58, p), y: RING_MAT_Y, z: -0.12 };
+      const dPos: Vec3Tuple = { x: lerp(0.92, 0.36, p), y: RING_MAT_Y, z: 0.06 };
+      return {
+        phase: 'approach',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: faceYaw(aPos, dPos),
+        defenderYaw: faceYaw(dPos, aPos),
+        attackerPose: 'strike_windup',
+        defenderPose: p < 0.45 ? 'kickout' : 'stagger_hit',
+        spotLabel: 'STALKING FOR THE SIGNATURE MOVE!',
+        autoCamera: 'ringside',
+        fovPulse: 3,
+        motionPatch: {},
+        isReversal: false,
+      };
+    }
+
+    // 0.28..0.52: Signature strike / slam impact!
+    if (loop < 0.52) {
+      const p = smoothstep((loop - 0.28) / 0.24);
+      const hit = p > 0.55;
+      const aPos: Vec3Tuple = { x: lerp(-0.58, -0.14, p), y: RING_MAT_Y, z: 0 };
+      const dPos: Vec3Tuple = {
+        x: lerp(0.36, 0.92, p),
+        y: RING_MAT_Y + (hit ? Math.sin(((p - 0.55) / 0.45) * Math.PI) * 0.62 : 0),
+        z: 0.06,
+      };
+      const movePose =
+        input.attackerStyle === 'Powerhouse'
+          ? 'spear_lunge'
+          : input.attackerStyle === 'High Flyer' || input.attackerStyle === 'Striker'
+            ? 'superkick'
+            : 'clothesline';
+      return {
+        phase: hit ? 'impact' : 'execute',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: Math.PI * 0.5,
+        defenderYaw: -Math.PI * 0.5,
+        attackerPose: movePose,
+        defenderPose: hit ? 'mat_sell' : 'stagger_hit',
+        spotLabel: hit ? 'SIGNATURE IMPACT! COULD THIS BE IT?!' : 'LOADING UP THE BIG SHOT!',
+        autoCamera: 'corner',
+        fovPulse: hit ? 7 : 3,
+        motionPatch: hit
+          ? {
+              matRecoil: 0.92,
+              slowMoFactor: 0.46,
+              impactPoint: { x: dPos.x, y: RING_MAT_Y + 0.5, z: dPos.z },
+              impactPulseKey: beatId * 10 + 13,
+            }
+          : {},
+        isReversal: false,
+      };
+    }
+
+    // 0.52..0.80: Urgent pin cover (near-fall!)
+    if (loop < 0.8) {
+      const aPos: Vec3Tuple = { x: 0.28, y: RING_MAT_Y, z: 0.1 };
+      const dPos: Vec3Tuple = { x: 0.86, y: RING_MAT_Y, z: 0.06 };
+      return {
+        phase: 'sell',
+        attackerPos: aPos,
+        defenderPos: dPos,
+        attackerYaw: Math.PI * 0.5,
+        defenderYaw: -Math.PI * 0.5,
+        attackerPose: 'pin_cover',
+        defenderPose: 'mat_sell',
+        spotLabel: 'HOOKS THE LEG! ONE... TWO... THR—',
+        autoCamera: 'ringside',
+        fovPulse: 5,
+        motionPatch: {},
+        isReversal: false,
+      };
+    }
+
+    // 0.80..1.00: Dramatic 2.9 kickout!
+    const p = smoothstep((loop - 0.8) / 0.2);
+    const aPos: Vec3Tuple = { x: lerp(0.28, -0.78, p), y: RING_MAT_Y, z: -0.14 };
+    const dPos: Vec3Tuple = { x: 0.92, y: RING_MAT_Y, z: 0.08 };
+    return {
+      phase: 'follow_through',
+      attackerPos: aPos,
+      defenderPos: dPos,
+      attackerYaw: faceYaw(aPos, dPos),
+      defenderYaw: faceYaw(dPos, aPos),
+      attackerPose: p < 0.5 ? 'stagger_hit' : 'ready_stance',
+      defenderPose: 'kickout',
+      spotLabel: 'KICKOUT AT TWO-AND-A-HALF! THIS PLACE IS ELECTRIC!',
+      autoCamera: 'hard_cam',
+      fovPulse: 5,
+      motionPatch: { matRecoil: 0.3 },
+      isReversal: true,
     };
   }
 

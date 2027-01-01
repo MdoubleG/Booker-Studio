@@ -1175,6 +1175,7 @@ export function evaluateChoreographyMotion(
         pose: 'ref_patrol',
         countBeat: 0,
       };
+      spotLabel = 'BACK TO THEIR FEET!';
     }
     focusTarget = {
       x: (att.position.x + def.position.x) * 0.5,
@@ -1244,11 +1245,35 @@ export function evaluateChoreographyMotion(
     return { ...base, actors, referee, motion };
   }
 
-  // 5. Dynamic Style-Tailored Signature & Paired Sequences (7 distinct synchronized sequences!)
+  // 5. Dynamic Style-Tailored Signature & Paired Sequences (10 rich synchronized wrestling exchanges!)
   const cycleSec = 4.4;
   const loop = (timeSec % cycleSec) / cycleSec;
   const beatId = Math.floor(timeSec / cycleSec);
-  const seqVariant = (((input.currentMinute - 3 + beatId) % 7) + 7) % 7;
+  const beatText = (input.activeBeat?.text ?? '').toLowerCase();
+  const styleOffset =
+    attackerStyle === 'Technician'
+      ? 3
+      : attackerStyle === 'Powerhouse' || attackerStyle === 'Brawler'
+        ? 7
+        : attackerStyle === 'High Flyer'
+          ? 1
+          : 0;
+  let seqVariant = (((input.currentMinute - 3 + beatId + styleOffset) % 10) + 10) % 10;
+  if (beatId === 0) {
+    if (beatText.includes('whip') || beatText.includes('ropes')) {
+      seqVariant = 0;
+    } else if (beatText.includes('suplex') || beatText.includes('collar')) {
+      seqVariant = 3;
+    } else if (beatText.includes('ddt')) {
+      seqVariant = 4;
+    } else if (beatText.includes('submission') || beatText.includes('tap')) {
+      seqVariant = 6;
+    } else if (beatText.includes('body slam') || beatText.includes('powerbomb') || beatText.includes('slam')) {
+      seqVariant = 7;
+    } else if (beatText.includes('finisher') || beatText.includes('signature')) {
+      seqVariant = 9;
+    }
+  }
   const defenderStyle = input.participants[defenderIdx]?.style ?? 'Technician';
 
   const PAIRED_KINDS: Record<number, PairedInteractionKind> = {
@@ -1256,6 +1281,9 @@ export function evaluateChoreographyMotion(
     4: 'ddt_pin_drama',
     5: 'strike_block_counter',
     6: 'submission_rope_escape',
+    7: 'bodyslam_grounded_assault',
+    8: 'irish_whip_shoulder_tackle',
+    9: 'finisher_nearfall_drama',
   };
 
   if (PAIRED_KINDS[seqVariant]) {
@@ -1576,9 +1604,9 @@ export function computeCameraRigTarget(
     case 'ringside':
       return {
         position: {
-          x: 4.95 + Math.sin(timeSec * 0.5) * 0.55 + spanZoom * 0.45,
-          y: 2.75 + driftY,
-          z: Math.max(3.9, 4.75 + spanZoom * 0.4 + dramaZoomIn * 0.55),
+          x: 2.35 + Math.sin(timeSec * 0.5) * 0.45 + spanZoom * 0.35,
+          y: 2.95 + driftY,
+          z: Math.max(4.8, 5.95 + spanZoom * 0.45 + dramaZoomIn * 0.5),
         },
         lookAt: {
           x: focus.x * 0.82,
@@ -1596,9 +1624,9 @@ export function computeCameraRigTarget(
     case 'corner':
       return {
         position: {
-          x: -3.95 - spanZoom * 0.3,
-          y: 3.05 + driftY,
-          z: Math.max(3.5, 4.05 + spanZoom * 0.3 + dramaZoomIn * 0.4),
+          x: -2.15 - spanZoom * 0.25,
+          y: 3.25 + driftY,
+          z: Math.max(4.6, 5.65 + spanZoom * 0.4 + dramaZoomIn * 0.45),
         },
         lookAt: { x: focus.x * 0.84, y: focus.y + 0.22, z: focus.z * 0.84 },
         fov: Math.max(32, 35.5 + choreography.fovPulse * 0.5 - (isDramaticClose ? 2 : 0)),

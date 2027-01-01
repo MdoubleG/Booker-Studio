@@ -21,6 +21,7 @@ import { detectSoftwareWebGL } from '../game/webglUtils';
 import { detectAdaptiveRenderProfile } from '../game/mobilePerformance';
 import { coordinateMatchActors } from '../game/matchInteraction';
 import { getWrestlerModelSpec } from '../game/wrestlerModelRegistry';
+import { classifyWrestlerArchetype, WRESTLER_ARCHETYPES } from '../game/wrestlerArchetypes';
 import { getWrestlerPortrait } from '../game/catalog';
 import {
   ArenaSponsorDeal,
@@ -539,14 +540,17 @@ export function Arena3DStage({
           sim.choreographyInput.currentMinute / Math.max(1, sim.choreographyInput.plannedTotal)
         )
       );
-      const animCtx = {
+      const baseAnimCtx = {
         segFinished: sim.choreographyInput.segFinished,
         fatigue01: matchFatigue,
       };
       for (const actor of coordinated.actors) {
         const rActor = riggedActors.get(actor.wrestlerId);
         if (rActor) {
-          updateRiggedModelActor(rActor, actor, dt, animCtx);
+          const wObj = sim.participants.find((w) => w.id === actor.wrestlerId);
+          const arch = rActor.spec.archetype ?? (wObj ? classifyWrestlerArchetype(wObj) : 'athletic_all_rounder');
+          const tempoScale = WRESTLER_ARCHETYPES[arch]?.movementTempoScale ?? 1.0;
+          updateRiggedModelActor(rActor, actor, dt, { ...baseAnimCtx, tempoScale });
           continue;
         }
         const rig = rigs.get(actor.wrestlerId);

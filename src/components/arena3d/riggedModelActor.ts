@@ -162,6 +162,9 @@ export function updateRiggedModelActor(
   dt: number,
   animCtx?: MatchAnimContext
 ): void {
+  if (animCtx?.tempoScale !== undefined) {
+    actor.controller.setTimeScale(animCtx.tempoScale);
+  }
   if (animCtx?.fatigue01 !== undefined) {
     actor.controller.setExhaustion(animCtx.fatigue01);
   }
@@ -184,11 +187,28 @@ export function updateRiggedModelActor(
   // Director already emits world-space Y (includes RING_MAT_Y when standing on the mat).
   const targetY = target.position.y;
 
-  actor.root.position.set(posX, targetY, posZ);
-  actor.root.rotation.y = target.yaw;
+  // Smooth positional & rotational damping prevents abrupt snapping between match beats
+  const posAlpha = dt > 0 ? 1 - Math.exp(-14 * dt) : 1;
+  const distSq =
+    (posX - actor.root.position.x) ** 2 +
+    (posZ - actor.root.position.z) ** 2;
+  if (distSq > 9.0) {
+    // Large scene jump (e.g. ramp -> ring transition): snap cleanly
+    actor.root.position.set(posX, targetY, posZ);
+    actor.root.rotation.y = target.yaw;
+  } else {
+    actor.root.position.x = THREE.MathUtils.lerp(actor.root.position.x, posX, posAlpha);
+    actor.root.position.y = THREE.MathUtils.lerp(actor.root.position.y, targetY, posAlpha);
+    actor.root.position.z = THREE.MathUtils.lerp(actor.root.position.z, posZ, posAlpha);
+    // Shortest-angle yaw damping
+    let dYaw = target.yaw - actor.root.rotation.y;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    actor.root.rotation.y += dYaw * posAlpha;
+  }
 
   if (actor.floorProbes.length > 0) {
-    groundActorToRingMat(actor.root, actor.floorProbes, targetY);
+    groundActorToRingMat(actor.root, actor.floorProbes, actor.root.position.y);
   } else {
     actor.root.updateMatrixWorld(true);
   }

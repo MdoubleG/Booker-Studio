@@ -44,6 +44,8 @@ export interface WrestlerArchetypeProfile {
   waistBulk: number;
   muscularity: number;
   limbBulk: number;
+  /** Animation playback speed multiplier tuned to the wrestler's physical archetype. */
+  movementTempoScale: number;
   defaultAttire: WrestlerAttireStyle;
   preferredAccessories: {
     kneePads: boolean;
@@ -64,6 +66,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 1.28,
     muscularity: 0.72,
     limbBulk: 1.24,
+    movementTempoScale: 0.84,
     defaultAttire: 'singlet',
     preferredAccessories: {
       kneePads: true,
@@ -82,6 +85,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 0.96,
     muscularity: 1.28,
     limbBulk: 1.2,
+    movementTempoScale: 0.92,
     defaultAttire: 'singlet',
     preferredAccessories: {
       kneePads: true,
@@ -100,6 +104,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 1.08,
     muscularity: 0.96,
     limbBulk: 1.1,
+    movementTempoScale: 0.97,
     defaultAttire: 'shorts',
     preferredAccessories: {
       kneePads: true,
@@ -118,6 +123,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 0.94,
     muscularity: 1.04,
     limbBulk: 0.99,
+    movementTempoScale: 1.0,
     defaultAttire: 'trunks',
     preferredAccessories: {
       kneePads: true,
@@ -136,6 +142,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 0.88,
     muscularity: 1.08,
     limbBulk: 0.92,
+    movementTempoScale: 1.14,
     defaultAttire: 'tights',
     preferredAccessories: {
       kneePads: true,
@@ -154,6 +161,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 0.85,
     muscularity: 1.02,
     limbBulk: 0.88,
+    movementTempoScale: 1.12,
     defaultAttire: 'mma_shorts',
     preferredAccessories: {
       kneePads: true,
@@ -172,6 +180,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 0.92,
     muscularity: 1.15,
     limbBulk: 1.04,
+    movementTempoScale: 1.04,
     defaultAttire: 'tights',
     preferredAccessories: {
       kneePads: true,
@@ -190,6 +199,7 @@ export const WRESTLER_ARCHETYPES: Record<WrestlerArchetypeId, WrestlerArchetypeP
     waistBulk: 0.93,
     muscularity: 1.05,
     limbBulk: 0.98,
+    movementTempoScale: 1.05,
     defaultAttire: 'tights',
     preferredAccessories: {
       kneePads: true,

@@ -30,7 +30,9 @@ export class AssetLoaderManager {
     if (this.cache.has(url)) {
       const cached = await this.cache.get(url);
       const source = cached.scene ? cached.scene : cached;
-      return SkeletonUtils.clone(source) as THREE.Group;
+      const cloned = SkeletonUtils.clone(source) as THREE.Group;
+      cloned.animations = cached.animations ? cached.animations.map((c: THREE.AnimationClip) => c.clone()) : [];
+      return cloned;
     }
 
     const promise = new Promise<any>((resolve, reject) => {
@@ -52,7 +54,9 @@ export class AssetLoaderManager {
     this.cache.set(url, promise);
     const gltf = await promise;
     const source = gltf.scene ? gltf.scene : gltf;
-    return SkeletonUtils.clone(source) as THREE.Group;
+    const cloned = SkeletonUtils.clone(source) as THREE.Group;
+    cloned.animations = gltf.animations ? gltf.animations.map((c: THREE.AnimationClip) => c.clone()) : [];
+    return cloned;
   }
 
   /**
