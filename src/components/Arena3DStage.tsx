@@ -21,6 +21,7 @@ import { detectSoftwareWebGL } from '../game/webglUtils';
 import { detectAdaptiveRenderProfile } from '../game/mobilePerformance';
 import { coordinateMatchActors } from '../game/matchInteraction';
 import { getWrestlerModelSpec } from '../game/wrestlerModelRegistry';
+import { resolveWrestlerFinisherMove } from '../game/wrestlingMoves';
 import { classifyWrestlerArchetype, WRESTLER_ARCHETYPES } from '../game/wrestlerArchetypes';
 import { getWrestlerPortrait } from '../game/catalog';
 import {
@@ -63,6 +64,10 @@ export interface Arena3DStageProps {
   sponsorDeal?: ArenaSponsorDeal;
   titleName?: string;
   manualPyroKey?: number;
+  forcedFinisherKey?: number;
+  forcedFinisherWrestlerId?: string | null;
+  onForcedFinisherComplete?: () => void;
+  onAutoPairedMoveActiveChange?: (active: boolean) => void;
   onFirePyro?: () => void;
   onFinisherImpact?: () => void;
   onSwitchToBroadcast?: () => void;
@@ -97,6 +102,10 @@ export function Arena3DStage({
   sponsorDeal,
   titleName,
   manualPyroKey = 0,
+  forcedFinisherKey = 0,
+  forcedFinisherWrestlerId = null,
+  onForcedFinisherComplete,
+  onAutoPairedMoveActiveChange,
   onFirePyro,
   onFinisherImpact,
   onSwitchToBroadcast,
@@ -120,6 +129,8 @@ export function Arena3DStage({
   const [finisherBanner, setFinisherBanner] = useState<{ move: string; attacker: string } | null>(null);
   const [pinCallout, setPinCallout] = useState<{ text: string; tone: 'count' | 'kickout' | 'bell' } | null>(null);
   const [flashVisible, setFlashVisible] = useState(false);
+  const [activePairedAttr, setActivePairedAttr] = useState<string>('');
+  const [liveSpotLabel, setLiveSpotLabel] = useState<string | null>(null);
   const finisherTimerRef = useRef<number>(0);
   const pinTimerRef = useRef<number>(0);
   const flashTimerRef = useRef<number>(0);
@@ -174,6 +185,10 @@ export function Arena3DStage({
     manualOrbit,
     isPlaying,
     manualPyroKey,
+    forcedFinisherKey,
+    forcedFinisherWrestlerId,
+    onForcedFinisherComplete,
+    onAutoPairedMoveActiveChange,
     onFinisherImpact,
   });
   simRef.current = {
@@ -189,6 +204,10 @@ export function Arena3DStage({
     manualOrbit,
     isPlaying,
     manualPyroKey,
+    forcedFinisherKey,
+    forcedFinisherWrestlerId,
+    onForcedFinisherComplete,
+    onAutoPairedMoveActiveChange,
     onFinisherImpact,
   };
 
@@ -323,6 +342,26 @@ export function Arena3DStage({
     let lastFinisherKey = '';
     let lastPinKey = '';
     let lastManualPyroSeen = initialSim.manualPyroKey ?? 0;
+    let lastForcedFinisherSeen = initialSim.forcedFinisherKey ?? 0;
+    let activeForcedFinisher: {
+      moveId: string;
+      attackerId: string;
+      elapsedSec: number;
+      triggerKey: number;
+    } | null = null;
+    let activeAutoPairedMove: {
+      moveId: string;
+      attackerId: string;
+      elapsedSec: number;
+      durationSec: number;
+      triggerKey: number;
+    } | null = null;
+    let lastAutoPairedKey = '';
+    let lastAutoPairedHoldSent = false;
+    let lastSegmentId = initialSim.choreographyInput.segment.id;
+    let lastSegFinished = initialSim.choreographyInput.segFinished;
+    let lastLiveSpotLabelSent = '';
+    let lastPairedAttrSent = '';
     let slowMoTimer = 1;
 
     const riggedActors = new Map<string, RiggedModelActor>();
@@ -482,12 +521,138 @@ export function Arena3DStage({
         arenaWorld.updateBranding(sim.palette, sim.isTitleMatch, maxAniso, sim.sponsorDeal);
       }
 
+      // Latch player-triggered paired finisher cleanly without tearing down WebGL
+      const pairedDt = sim.isPlaying ? Math.min(rawDt, 0.25) * slowMoTimer : 0;
+
+      if (
+        sim.choreographyInput.segment.id !== lastSegmentId ||
+        sim.choreographyInput.currentMinute <= 1
+      ) {
+        lastSegmentId = sim.choreographyInput.segment.id;
+        lastAutoPairedKey = '';
+        if (activeAutoPairedMove || lastAutoPairedHoldSent) {
+          activeAutoPairedMove = null;
+          lastAutoPairedHoldSent = false;
+          sim.onAutoPairedMoveActiveChange?.(false);
+        }
+      }
+
+      if (sim.forcedFinisherKey > lastForcedFinisherSeen && sim.forcedFinisherWrestlerId) {
+        lastForcedFinisherSeen = sim.forcedFinisherKey;
+        const moveSpec = resolveWrestlerFinisherMove(sim.forcedFinisherWrestlerId);
+        if (moveSpec) {
+          activeAutoPairedMove = null;
+          if (lastAutoPairedHoldSent) {
+            lastAutoPairedHoldSent = false;
+            sim.onAutoPairedMoveActiveChange?.(false);
+          }
+          activeForcedFinisher = {
+            moveId: moveSpec.id,
+            attackerId: sim.forcedFinisherWrestlerId,
+            elapsedSec: 0,
+            triggerKey: sim.forcedFinisherKey,
+          };
+        }
+      }
+
+      if (activeForcedFinisher) {
+        activeForcedFinisher.elapsedSec += pairedDt;
+        const moveSpec = resolveWrestlerFinisherMove(activeForcedFinisher.attackerId);
+        if (
+          !moveSpec ||
+          activeForcedFinisher.elapsedSec > moveSpec.durationSec + 0.65 ||
+          sim.choreographyInput.segFinished
+        ) {
+          activeForcedFinisher = null;
+          sim.onForcedFinisherComplete?.();
+        }
+      } else if (activeAutoPairedMove) {
+        if (!sim.choreographyInput.audiblePaused && !sim.choreographyInput.segFinished) {
+          activeAutoPairedMove.elapsedSec += pairedDt;
+        }
+        if (
+          activeAutoPairedMove.elapsedSec > activeAutoPairedMove.durationSec + 0.35 ||
+          sim.choreographyInput.segFinished ||
+          sim.choreographyInput.audiblePaused
+        ) {
+          activeAutoPairedMove = null;
+          if (lastAutoPairedHoldSent) {
+            lastAutoPairedHoldSent = false;
+            sim.onAutoPairedMoveActiveChange?.(false);
+          }
+        }
+      }
+
+      const latchedMove = activeForcedFinisher ?? activeAutoPairedMove;
+      const motionInput = latchedMove
+        ? {
+            ...sim.choreographyInput,
+            forcedFinisher: {
+              moveId: latchedMove.moveId,
+              attackerId: latchedMove.attackerId,
+              elapsedSec: Math.max(0, latchedMove.elapsedSec),
+              triggerKey: latchedMove.triggerKey,
+            },
+          }
+        : sim.choreographyInput;
+
       // Evaluate dynamic continuous sub-minute choreography & physics signals
-      const dynamicFrame = evaluateChoreographyMotion(
+      let dynamicFrame = evaluateChoreographyMotion(
         sim.choreography,
-        sim.choreographyInput,
+        motionInput,
         elapsed
       );
+
+      // Auto-latch German Suplex once entered so the full 3.60s flip & bridge plays without minute-tick truncation
+      const autoKey = `${sim.choreographyInput.segment.id}|${sim.choreographyInput.currentMinute}|${sim.choreographyInput.activeBeat?.tag ?? ''}`;
+      if (
+        !activeForcedFinisher &&
+        !activeAutoPairedMove &&
+        autoKey !== lastAutoPairedKey &&
+        sim.isPlaying &&
+        !sim.choreographyInput.audiblePaused &&
+        !sim.choreographyInput.segFinished &&
+        dynamicFrame.actors.some((a) => a.pairedMoveClipId === 'german_suplex_attacker')
+      ) {
+        lastAutoPairedKey = autoKey;
+        const gsAtt = dynamicFrame.actors.find((a) => a.pairedMoveClipId === 'german_suplex_attacker')!;
+        activeAutoPairedMove = {
+          moveId: 'german_suplex',
+          attackerId: gsAtt.wrestlerId,
+          elapsedSec: 0,
+          durationSec: 3.6,
+          triggerKey: Math.floor(elapsed * 10) + 100,
+        };
+        if (!lastAutoPairedHoldSent) {
+          lastAutoPairedHoldSent = true;
+          sim.onAutoPairedMoveActiveChange?.(true);
+        }
+        dynamicFrame = evaluateChoreographyMotion(
+          sim.choreography,
+          {
+            ...sim.choreographyInput,
+            forcedFinisher: {
+              moveId: activeAutoPairedMove.moveId,
+              attackerId: activeAutoPairedMove.attackerId,
+              elapsedSec: 0,
+              triggerKey: activeAutoPairedMove.triggerKey,
+            },
+          },
+          elapsed
+        );
+      }
+
+      const nextPairedAttr =
+        dynamicFrame.actors.find((a) => a.pairedMoveClipId)?.pairedMoveClipId ?? '';
+      if (nextPairedAttr !== lastPairedAttrSent) {
+        lastPairedAttrSent = nextPairedAttr;
+        setActivePairedAttr(nextPairedAttr);
+      }
+      const nextLiveSpotLabel = nextPairedAttr ? dynamicFrame.spotLabel : '';
+      if (nextLiveSpotLabel !== lastLiveSpotLabelSent) {
+        lastLiveSpotLabelSent = nextLiveSpotLabel;
+        setLiveSpotLabel(nextLiveSpotLabel || null);
+      }
       slowMoTimer = THREE.MathUtils.damp(
         slowMoTimer,
         dynamicFrame.motion.slowMoFactor,
@@ -544,6 +709,13 @@ export function Arena3DStage({
       }
 
       // Transient Pinfall Count & 2.9 Near-Fall Kickout Callout (transition-only, never 60Hz)
+      if (sim.choreographyInput.segFinished && !lastSegFinished) {
+        window.clearTimeout(pinTimerRef.current);
+        setPinCallout(null);
+        lastPinKey = '';
+      }
+      lastSegFinished = sim.choreographyInput.segFinished;
+
       const pinBeat = dynamicFrame.motion.pinCountBeat ?? 0;
       const isKickout = Boolean(dynamicFrame.motion.isNearFallKickout);
       const nextPinKey = isKickout
@@ -597,13 +769,32 @@ export function Arena3DStage({
         segFinished: sim.choreographyInput.segFinished,
         fatigue01: matchFatigue,
       };
-      for (const actor of coordinated.actors) {
+      // Update grounded paired carriers BEFORE airborne partners so we can weld vertical grounding offsets
+      const groundedFirst = [...coordinated.actors].sort((a, b) => {
+        const aa = a.preservePairedTransform && a.pairedMoveAirborne ? 1 : 0;
+        const bb = b.preservePairedTransform && b.pairedMoveAirborne ? 1 : 0;
+        return aa - bb;
+      });
+      let pairedCarrierOffsetY = 0;
+      for (const actor of groundedFirst) {
         const rActor = riggedActors.get(actor.wrestlerId);
         if (rActor) {
           const wObj = sim.participants.find((w) => w.id === actor.wrestlerId);
           const arch = rActor.spec.archetype ?? (wObj ? classifyWrestlerArchetype(wObj) : 'athletic_all_rounder');
           const tempoScale = WRESTLER_ARCHETYPES[arch]?.movementTempoScale ?? 1.0;
-          updateRiggedModelActor(rActor, actor, dt, { ...baseAnimCtx, tempoScale }, currentMatSurfaceY);
+          const pairOffset =
+            actor.preservePairedTransform && actor.pairedMoveAirborne ? pairedCarrierOffsetY : 0;
+          updateRiggedModelActor(
+            rActor,
+            actor,
+            actor.pairedMoveClipId ? pairedDt : dt,
+            { ...baseAnimCtx, tempoScale },
+            currentMatSurfaceY,
+            pairOffset
+          );
+          if (actor.preservePairedTransform && !actor.pairedMoveAirborne) {
+            pairedCarrierOffsetY = rActor.lastGrounding.appliedOffsetY;
+          }
           continue;
         }
         const rig = rigs.get(actor.wrestlerId);
@@ -620,6 +811,7 @@ export function Arena3DStage({
         pinCountBeat: dynamicFrame.motion.pinCountBeat ?? 0,
         isNearFallKickout: Boolean(dynamicFrame.motion.isNearFallKickout),
         finisherActive: Boolean(dynamicFrame.motion.finisherActive),
+        activePairedClipId: nextPairedAttr || null,
         matSurfaceY: Number(currentMatSurfaceY.toFixed(4)),
         riggedActors: Array.from(riggedActors.values()).map((ra) => {
           const snap = ra.controller.getSnapshot();
@@ -779,6 +971,7 @@ export function Arena3DStage({
       data-hud-collapsed={hudCollapsed ? 'true' : 'false'}
       data-pyro-active={choreography.props.pyroActive || manualPyroKey > 0 ? 'true' : 'false'}
       data-finisher-active={finisherBanner ? 'true' : 'false'}
+      data-paired-move={activePairedAttr || 'none'}
       className="relative w-full h-[360px] sm:h-[440px] lg:h-[480px] rounded-lg border border-brand-line bg-brand-canvas overflow-hidden select-none"
     >
       {/* Dedicated Empty WebGL Mount Container */}
@@ -904,8 +1097,11 @@ export function Arena3DStage({
             <span className="hidden xl:inline font-mono-num text-brand-muted shrink-0">
               {activeCameraLabel}
             </span>
-            <span className="text-brand-accent-text font-semibold xl:border-l xl:border-brand-line xl:pl-2 whitespace-nowrap truncate max-w-[200px]">
-              {choreography.spotLabel}
+            <span
+              data-testid="arena-spot-label"
+              className="text-brand-accent-text font-semibold xl:border-l xl:border-brand-line xl:pl-2 whitespace-nowrap truncate max-w-[260px]"
+            >
+              {liveSpotLabel ?? choreography.spotLabel}
             </span>
           </div>
         )}

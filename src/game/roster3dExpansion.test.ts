@@ -158,10 +158,10 @@ test('all 34 GLB character files pass Three.js skeleton, skin weights, texture, 
   const cc0Clips: THREE.AnimationClip[] = cc0Gltf.animations ?? [];
   assert.equal(cc0Clips.length, 28, `Expected 28 retargeted CC0 animations in pack, got ${cc0Clips.length}`);
 
-  // Verify every CC0 clipName referenced in DEFAULT_MIXAMO_CLIP_SET exists inside the pack
+  // Verify every CC0 clipName referenced in DEFAULT_MIXAMO_CLIP_SET exists inside the CC0 pack
   const cc0Names = new Set(cc0Clips.map((c) => c.name));
   for (const spec of DEFAULT_MIXAMO_CLIP_SET) {
-    if (spec.clipName) {
+    if (spec.clipName && spec.sourceUrl === CC0_WRESTLING_PACK_URL) {
       assert.ok(cc0Names.has(spec.clipName), `Clip "${spec.clipName}" referenced by "${spec.id}" missing from CC0 pack`);
     }
   }

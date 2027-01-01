@@ -6,6 +6,12 @@ import {
   Vec3Tuple,
 } from './arena3dDirector';
 import type { WrestlingStyle } from './types';
+import {
+  getWrestlingMoveSpec,
+  isTimeInAirborneWindow,
+  WRESTLING_MOVES,
+  WrestlingMoveSpec,
+} from './wrestlingMoves';
 
 export type PairedInteractionKind =
   | 'collar_tie_reversal'
@@ -14,6 +20,7 @@ export type PairedInteractionKind =
   | 'submission_rope_escape'
   | 'bodyslam_grounded_assault'
   | 'irish_whip_shoulder_tackle'
+  | 'german_suplex_paired'
   | 'finisher_nearfall_drama';
 
 export type PairedPhase = 'approach' | 'execute' | 'impact' | 'reversal' | 'sell' | 'follow_through';
@@ -25,6 +32,8 @@ export interface PairedSequenceInput {
   attackerStyle: WrestlingStyle;
   defenderStyle: WrestlingStyle;
   attackerFinisherName?: string;
+  attackerFinisherMoveId?: string | null;
+  moveElapsedSec?: number;
 }
 
 export interface PairedSequenceResult {
@@ -41,6 +50,12 @@ export interface PairedSequenceResult {
   motionPatch: Partial<ArenaMotionSignals>;
   /** True when the defender reversed the exchange and temporarily took control. */
   isReversal: boolean;
+  attackerPairedClipId?: string;
+  defenderPairedClipId?: string;
+  pairedMoveTimeSec?: number;
+  attackerAirborne?: boolean;
+  defenderAirborne?: boolean;
+  preservePairedTransform?: boolean;
 }
 
 function clamp01(v: number): number {
@@ -61,6 +76,73 @@ function faceYaw(from: Vec3Tuple, to: Vec3Tuple): number {
 }
 
 /**
+ * Evaluates a frame-locked dual-rig wrestling move authored on a shared ring-center anchor.
+ * Both actors share `{ x: 0, y: RING_MAT_Y, z: 0 }`, `yaw: 0`, and `preservePairedTransform: true`
+ * while their baked skeletal root motion handles exact carry/contact/airborne choreography.
+ */
+export function evaluateSyncedPairedMove(
+  move: WrestlingMoveSpec,
+  elapsedSec: number,
+  beatId: number,
+  labelOverride?: string
+): PairedSequenceResult {
+  const clampedTime = Math.max(0, Math.min(move.durationSec, elapsedSec));
+  const impactStart = move.impactSec - 0.04;
+  const impactEnd = move.impactSec + 0.34;
+  const isImpact = clampedTime >= impactStart && clampedTime <= impactEnd;
+  const isPostImpact = clampedTime > impactEnd;
+  const isFinisher = move.tier === 'finisher';
+
+  const phase: PairedPhase = isPostImpact
+    ? 'sell'
+    : isImpact
+      ? 'impact'
+      : clampedTime < move.impactSec * 0.4
+        ? 'approach'
+        : 'execute';
+
+  const spotLabel =
+    labelOverride ??
+    (clampedTime >= impactStart ? move.spotLabelImpact : move.spotLabelSetup);
+
+  const motionPatch: Partial<ArenaMotionSignals> = {};
+  if (isImpact) {
+    motionPatch.matRecoil = isFinisher ? 0.94 : 0.78;
+    motionPatch.slowMoFactor = isFinisher ? 0.48 : 0.62;
+    motionPatch.impactPoint = { x: 0.45, y: RING_MAT_Y + 0.55, z: 0 };
+    motionPatch.impactPulseKey = beatId * 100 + Math.round(move.impactSec * 10);
+    if (isFinisher) {
+      motionPatch.finisherActive = true;
+      motionPatch.finisherMoveName = move.name;
+      motionPatch.flashBurst = 0.78;
+    }
+  } else if (isPostImpact && isFinisher) {
+    motionPatch.finisherMoveName = move.name;
+  }
+
+  return {
+    phase,
+    attackerPos: { x: 0, y: RING_MAT_Y, z: 0 },
+    defenderPos: { x: 0, y: RING_MAT_Y, z: 0 },
+    attackerYaw: 0,
+    defenderYaw: 0,
+    attackerPose: clampedTime >= move.impactSec - 0.06 ? move.fallbackAttackerImpactPose : move.fallbackAttackerSetupPose,
+    defenderPose: clampedTime >= move.impactSec - 0.06 ? move.fallbackDefenderImpactPose : move.fallbackDefenderSetupPose,
+    spotLabel,
+    autoCamera: move.cameraAngle,
+    fovPulse: isImpact ? (isFinisher ? 8 : 5) : 3,
+    motionPatch,
+    isReversal: false,
+    attackerPairedClipId: move.attackerClipId,
+    defenderPairedClipId: move.defenderClipId,
+    pairedMoveTimeSec: clampedTime,
+    attackerAirborne: isTimeInAirborneWindow(clampedTime, move.airborneWindowsAttacker),
+    defenderAirborne: isTimeInAirborneWindow(clampedTime, move.airborneWindowsDefender),
+    preservePairedTransform: true,
+  };
+}
+
+/**
  * Evaluates a synchronized two-wrestler wrestling sequence where both attacker and defender
  * participate in coordinated positions, timing windows, impacts, reversals, and mat sells.
  *
@@ -69,6 +151,20 @@ function faceYaw(from: Vec3Tuple, to: Vec3Tuple): number {
 export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequenceResult {
   const { kind, loop01, beatId } = input;
   const loop = clamp01(loop01);
+
+  if (kind === 'german_suplex_paired') {
+    const move = WRESTLING_MOVES.german_suplex;
+    const elapsed = input.moveElapsedSec ?? loop * move.durationSec;
+    return evaluateSyncedPairedMove(move, elapsed, beatId);
+  }
+
+  if (kind === 'finisher_nearfall_drama' && input.attackerFinisherMoveId) {
+    const finMove = getWrestlingMoveSpec(input.attackerFinisherMoveId);
+    if (finMove) {
+      const elapsed = input.moveElapsedSec ?? loop * finMove.durationSec;
+      return evaluateSyncedPairedMove(finMove, elapsed, beatId);
+    }
+  }
 
   if (kind === 'collar_tie_reversal') {
     // 0.00..0.24: Circling approach into collar-and-elbow tie-up

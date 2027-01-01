@@ -18,7 +18,15 @@ const RAMP_FRONT_Z = -4.35;
 const STAGE_FRONT_Z = -15.0;
 const STAGE_TOP_Y = 1.12;
 
-export type RootMotionMode = 'in_place' | 'clamped';
+export type RootMotionMode = 'in_place' | 'clamped' | 'paired_local';
+
+export interface SkeletonRestPose {
+  signature: string;
+  boneCount: number;
+  restWorld: Map<string, THREE.Quaternion>;
+  restLocal: Map<string, THREE.Quaternion>;
+  parentName: Map<string, string | null>;
+}
 
 export interface AdaptMixamoClipOptions {
   characterHeight: number;
@@ -27,9 +35,15 @@ export interface AdaptMixamoClipOptions {
   characterHipsHeight?: number;
   /** Optional pelvis height of the source animation skeleton (same coordinate units as animationRigHeight). */
   animationHipsHeight?: number;
+  /** Optional source skeleton bind-pose rest orientations for world-space similarity retargeting. */
+  sourceRestPose?: SkeletonRestPose;
+  /** Optional target character bind-pose rest orientations for world-space similarity retargeting. */
+  targetRestPose?: SkeletonRestPose;
   hipsBoneName?: string;
   rootMotionMode?: RootMotionMode;
   maxHorizontalDrift?: number;
+  /** World-to-model-local scale factor (rawHeight / targetHeightMeters) used in paired_local mode so two differently scaled rigs share exact world-meter spacing & carry height. */
+  pairedWorldToLocalScale?: number;
   trimStartSec?: number;
   trimEndSec?: number;
   stripMissingReferenceTracks?: boolean;
@@ -149,15 +163,243 @@ function sliceTrackTimeWindow(
   return sliced;
 }
 
+const SIGNATURE_BONES = [
+  'mixamorigHips',
+  'mixamorigSpine2',
+  'mixamorigLeftShoulder',
+  'mixamorigLeftArm',
+  'mixamorigLeftForeArm',
+  'mixamorigRightArm',
+  'mixamorigLeftUpLeg',
+  'mixamorigLeftFoot',
+] as const;
+
+const RETARGET_CHECK_BONES = [
+  'mixamorigHips',
+  'mixamorigSpine',
+  'mixamorigSpine2',
+  'mixamorigLeftArm',
+  'mixamorigRightArm',
+  'mixamorigLeftForeArm',
+  'mixamorigLeftFoot',
+] as const;
+
 /**
- * Adapts a Mixamo FBX AnimationClip for playback on a scaled Mixamo-rigged character:
+ * Extracts bind-pose world/local bone orientations relative to `root`.
+ * Traverses strictly `THREE.Bone` instances (never arbitrary nodes matching prefixes)
+ * so FBX/GLB meshes that share naming prefixes never cause parent-chain cycles.
+ */
+export function extractSkeletonRestPose(root: THREE.Object3D): SkeletonRestPose {
+  root.updateMatrixWorld(true);
+  const rootWorldInv = new THREE.Quaternion();
+  root.getWorldQuaternion(rootWorldInv).invert();
+
+  const boneByName = new Map<string, THREE.Bone>();
+  root.traverse((o) => {
+    if ((o as THREE.Bone).isBone && o.name && !boneByName.has(o.name)) {
+      boneByName.set(o.name, o as THREE.Bone);
+    }
+  });
+
+  const restWorld = new Map<string, THREE.Quaternion>();
+  const restLocal = new Map<string, THREE.Quaternion>();
+  const parentName = new Map<string, string | null>();
+
+  for (const [name, bone] of boneByName) {
+    const wq = new THREE.Quaternion();
+    bone.getWorldQuaternion(wq);
+    wq.premultiply(rootWorldInv).normalize();
+    restWorld.set(name, wq);
+    restLocal.set(name, bone.quaternion.clone().normalize());
+
+    let p: THREE.Object3D | null = bone.parent;
+    let resolvedParent: string | null = null;
+    while (p && p !== root) {
+      if ((p as THREE.Bone).isBone && boneByName.has(p.name) && p.name !== name) {
+        resolvedParent = p.name;
+        break;
+      }
+      p = p.parent;
+    }
+    parentName.set(name, resolvedParent);
+  }
+
+  const sigParts: string[] = [String(boneByName.size)];
+  for (const bn of SIGNATURE_BONES) {
+    const q = restLocal.get(bn);
+    if (!q) {
+      sigParts.push('x');
+    } else {
+      const sign = q.w < 0 ? -1 : 1;
+      sigParts.push(
+        `${(q.x * sign).toFixed(2)},${(q.y * sign).toFixed(2)},${(q.z * sign).toFixed(2)},${(q.w * sign).toFixed(2)}`
+      );
+    }
+  }
+
+  return {
+    signature: sigParts.join('|'),
+    boneCount: boneByName.size,
+    restWorld,
+    restLocal,
+    parentName,
+  };
+}
+
+/**
+ * Retargets quaternion keyframe tracks from `srcRest` bind pose to `tgtRest` bind pose
+ * using top-down world-space similarity transfer:
+ *   Q_tgtWorld(t) = Q_srcWorld(t) * inv(Q_srcRestWorld) * Q_tgtRestWorld
+ *   Q_tgtLocal(t) = inv(Q_tgtWorld(parent, t)) * Q_tgtWorld(t)
+ * Returns the original clip untouched if shared bones already align within 4 degrees.
+ */
+export function retargetClipBindPose(
+  clip: THREE.AnimationClip,
+  srcRest: SkeletonRestPose,
+  tgtRest: SkeletonRestPose
+): { clip: THREE.AnimationClip; retargeted: boolean; maxRestDiffDeg: number } {
+  let maxRestDiffDeg = 0;
+  for (const bn of RETARGET_CHECK_BONES) {
+    const sW = srcRest.restWorld.get(bn);
+    const tW = tgtRest.restWorld.get(bn);
+    if (sW && tW) {
+      const deg = (sW.angleTo(tW) * 180) / Math.PI;
+      if (deg > maxRestDiffDeg) maxRestDiffDeg = deg;
+    }
+  }
+
+  if (maxRestDiffDeg < 4.0) {
+    return { clip, retargeted: false, maxRestDiffDeg };
+  }
+
+  const qTracks = new Map<string, THREE.KeyframeTrack>();
+  for (const tr of clip.tracks) {
+    if (tr.name.endsWith('.quaternion')) {
+      qTracks.set(tr.name.slice(0, -11), tr);
+    }
+  }
+
+  const interps = new Map<string, any>();
+  for (const [bn, tr] of qTracks) {
+    if (typeof (tr as any).createInterpolant === 'function') {
+      interps.set(bn, (tr as any).createInterpolant());
+    }
+  }
+
+  const evalSrcWorld = (
+    bn: string,
+    t: number,
+    cache: Map<string, THREE.Quaternion>,
+    visiting: Set<string>
+  ): THREE.Quaternion => {
+    const hit = cache.get(bn);
+    if (hit) return hit;
+    if (visiting.has(bn)) {
+      return new THREE.Quaternion();
+    }
+    visiting.add(bn);
+
+    const pName = srcRest.parentName.get(bn) ?? null;
+    const pW = pName ? evalSrcWorld(pName, t, cache, visiting) : new THREE.Quaternion();
+
+    const interp = interps.get(bn);
+    let loc: THREE.Quaternion;
+    if (interp) {
+      const v = interp.evaluate(t) as ArrayLike<number>;
+      loc = new THREE.Quaternion(v[0], v[1], v[2], v[3]).normalize();
+    } else {
+      loc = (srcRest.restLocal.get(bn) ?? new THREE.Quaternion()).clone();
+    }
+
+    const w = pW.clone().multiply(loc).normalize();
+    visiting.delete(bn);
+    cache.set(bn, w);
+    return w;
+  };
+
+  const outTracks: THREE.KeyframeTrack[] = [];
+  for (const tr of clip.tracks) {
+    if (!tr.name.endsWith('.quaternion')) {
+      outTracks.push(tr.clone());
+      continue;
+    }
+
+    const bn = tr.name.slice(0, -11);
+    const sRestW = srcRest.restWorld.get(bn);
+    const tRestW = tgtRest.restWorld.get(bn);
+    if (!sRestW || !tRestW) {
+      outTracks.push(tr.clone());
+      continue;
+    }
+    const sRestWInv = sRestW.clone().invert();
+
+    // Find nearest target ancestor present in srcRest (handles skipped twist/helper bones cleanly)
+    let pName = tgtRest.parentName.get(bn) ?? null;
+    const ancestorGuard = new Set<string>([bn]);
+    while (pName && (!srcRest.restWorld.has(pName) || !tgtRest.restWorld.has(pName))) {
+      if (ancestorGuard.has(pName)) {
+        pName = null;
+        break;
+      }
+      ancestorGuard.add(pName);
+      pName = tgtRest.parentName.get(pName) ?? null;
+    }
+    const psRestW = pName ? srcRest.restWorld.get(pName) : null;
+    const ptRestW = pName ? tgtRest.restWorld.get(pName) : null;
+    const psRestWInv = psRestW ? psRestW.clone().invert() : null;
+
+    const times = tr.times;
+    const values = new Float32Array(times.length * 4);
+    let prevQ: THREE.Quaternion | null = null;
+
+    for (let i = 0; i < times.length; i++) {
+      const t = times[i];
+      const cache = new Map<string, THREE.Quaternion>();
+      const visiting = new Set<string>();
+      const sW = evalSrcWorld(bn, t, cache, visiting);
+      const tW = sW.clone().multiply(sRestWInv).multiply(tRestW).normalize();
+
+      let tLocal: THREE.Quaternion;
+      if (pName && psRestWInv && ptRestW) {
+        const psW = evalSrcWorld(pName, t, cache, visiting);
+        const ptW = psW.clone().multiply(psRestWInv).multiply(ptRestW).normalize();
+        tLocal = ptW.clone().invert().multiply(tW).normalize();
+      } else {
+        tLocal = tW;
+      }
+
+      if (prevQ && prevQ.dot(tLocal) < 0) {
+        tLocal.set(-tLocal.x, -tLocal.y, -tLocal.z, -tLocal.w);
+      }
+      prevQ = tLocal.clone();
+      const offset = i * 4;
+      values[offset] = tLocal.x;
+      values[offset + 1] = tLocal.y;
+      values[offset + 2] = tLocal.z;
+      values[offset + 3] = tLocal.w;
+    }
+
+    outTracks.push(new THREE.QuaternionKeyframeTrack(tr.name, Float32Array.from(times), values));
+  }
+
+  return {
+    clip: new THREE.AnimationClip(clip.name, clip.duration, outTracks),
+    retargeted: true,
+    maxRestDiffDeg,
+  };
+}
+
+/**
+ * Adapts a Mixamo FBX or GLB AnimationClip for playback on a scaled Mixamo-rigged character:
  * 1. Strips all non-Hips `.position` tracks (prevents centimeter-scale bone offset blowups).
  * 2. Strips `.scale` tracks (avoids unintended scale overrides).
  * 3. Strips `mixamorigReference.*` tracks if absent from the target character.
  * 4. Scales `mixamorigHips.position` by pelvis ratio (`characterHipsHeight / animationHipsHeight`)
  *    when available, or `characterHeight / animationRigHeight`.
- * 5. Prevents horizontal root-motion drift (`in_place` zeroes XZ; `clamped` centers at frame-0 and clamps XZ).
+ * 5. Handles root motion: `in_place` zeroes XZ; `clamped` centers at frame-0 and clamps XZ;
+ *    `paired_local` preserves exact XZ offsets relative to the shared pair origin (0,0), clamped to maxDrift.
  * 6. Optionally slices `[trimStartSec, trimEndSec]` to skip Mixamo's t=0 T-pose frame.
+ * 7. When `sourceRestPose` and `targetRestPose` are provided, applies world-space bind-pose similarity retargeting.
  */
 export function adaptMixamoClip(
   sourceClip: THREE.AnimationClip,
@@ -217,12 +459,23 @@ export function adaptMixamoClip(
       hasHipsPositionTrack = true;
       const baseX = track.values[0] ?? 0;
       const baseZ = track.values[2] ?? 0;
+      const ws = options.pairedWorldToLocalScale ?? 1.0;
+      const refAnimHips = options.animationHipsHeight ?? safeAnimHeight * 0.55;
       for (let i = 0; i < track.values.length; i += 3) {
         const rawX = track.values[i];
         const rawY = track.values[i + 1];
         const rawZ = track.values[i + 2];
 
         let scaledY = rawY * hipsScaleFactor;
+        if (rootMotionMode === 'paired_local') {
+          const airAlpha = Math.max(
+            0,
+            Math.min(1, (rawY - refAnimHips * 1.05) / Math.max(0.01, refAnimHips * 0.25))
+          );
+          const groundY = rawY * hipsScaleFactor;
+          const airY = rawY * ws;
+          scaledY = groundY * (1 - airAlpha) + airY * airAlpha;
+        }
         if (options.minHipsLocalY !== undefined) {
           scaledY = Math.max(options.minHipsLocalY, scaledY);
         }
@@ -231,6 +484,12 @@ export function adaptMixamoClip(
           track.values[i] = 0;
           track.values[i + 1] = scaledY;
           track.values[i + 2] = 0;
+        } else if (rootMotionMode === 'paired_local') {
+          const px = rawX * ws;
+          const pz = rawZ * ws;
+          track.values[i] = Math.max(-maxDrift * ws, Math.min(maxDrift * ws, px));
+          track.values[i + 1] = scaledY;
+          track.values[i + 2] = Math.max(-maxDrift * ws, Math.min(maxDrift * ws, pz));
         } else {
           const dx = (rawX - baseX) * hipsScaleFactor;
           const dz = (rawZ - baseZ) * hipsScaleFactor;
@@ -244,17 +503,25 @@ export function adaptMixamoClip(
     adaptedTracks.push(track);
   }
 
-  const adaptedClip = new THREE.AnimationClip(
+  let adaptedClip = new THREE.AnimationClip(
     sourceClip.name,
     Math.max(0.05, endSec - startSec),
     adaptedTracks
   );
 
+  if (options.sourceRestPose && options.targetRestPose) {
+    adaptedClip = retargetClipBindPose(
+      adaptedClip,
+      options.sourceRestPose,
+      options.targetRestPose
+    ).clip;
+  }
+
   return {
     clip: adaptedClip,
     stats: {
       originalTrackCount: sourceClip.tracks.length,
-      keptTrackCount: adaptedTracks.length,
+      keptTrackCount: adaptedClip.tracks.length,
       removedPositionTracks,
       removedScaleTracks,
       removedReferenceTracks,

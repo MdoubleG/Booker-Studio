@@ -33,6 +33,13 @@ This file documents the exact source, author, license, cost, and commercial-use 
 ### C. Researched & Verified Alternative Free Sources (Not Required After Quaternius UAL1+2 Integration)
 - **CMU Graphics Lab Motion Capture Database (BVH conversion by Bruce Hahne / cgspeed):** Free for research and commercial projects worldwide (optional NSF EIA-0196217 acknowledgment). Evaluated and verified available via `una-dinosauria/cmu-mocap`; Quaternius UAL1+2 CC0 provided cleaner game-ready 30 FPS cycles without mocap foot-skate cleanup overhead.
 
+### D. Booker Original Paired Wrestling Moves Pack (`wrestling/booker_wrestling_moves_pack.glb`)
+- **Contains:** 6 paired dual-rig 30 FPS prototype animation clips (`gts_attacker`, `gts_defender`, `attitude_adjustment_attacker`, `attitude_adjustment_defender`, `german_suplex_attacker`, `german_suplex_defender`) authored procedurally on Booker's 52-bone MPFB2 Mixamo skeleton via headless Blender 4.0.2 dual-rig biomechanical IK compiler.
+- **Author / Source:** Booker-Studio (100% original authored keyframes, zero external mocap or game rips).
+- **License:** **Original / Project-Owned**
+- **Cost:** $0 (Free)
+- **Commercial Use:** Permitted (fully owned by project; no third-party attribution required).
+
 ---
 
 ## 2. Original Custom 3D Wrestlers (`public/models/characters/`)

@@ -28,6 +28,7 @@ import {
 } from '../game/rating';
 import { canCashInOnSegment } from '../game/deals';
 import { playAudibleChirp, playBellDing, playCrowdPop, playFinisherImpact, playPyroBoom } from '../game/sound';
+import { resolveWrestlerFinisherMove } from '../game/wrestlingMoves';
 import {
   BookedSegment,
   GameState,
@@ -79,6 +80,13 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
   const [soundEnabled, setSoundEnabled] = useState<boolean>(state.settings?.soundEnabled ?? true);
   const [viewMode, setViewMode] = useState<'arena' | '3d' | 'broadcast'>('3d');
   const [manualPyroKey, setManualPyroKey] = useState(0);
+  const [forcedFinisherKey, setForcedFinisherKey] = useState(0);
+  const [forcedFinisherWrestlerId, setForcedFinisherWrestlerId] = useState<string | null>(null);
+  const [finisherCalledForSeg, setFinisherCalledForSeg] = useState(false);
+  const [finisherHoldActive, setFinisherHoldActive] = useState(false);
+  const finisherHoldTimerRef = useRef<number>(0);
+  const [autoPairedHoldActive, setAutoPairedHoldActive] = useState(false);
+  const autoPairedHoldTimerRef = useRef<number>(0);
   const [expandedSegId, setExpandedSegId] = useState<string | null>(null);
   const triggeredCheckpointsRef = useRef<Set<string>>(new Set());
   const brandTheme = getBrandTheme(state.promotionId);
@@ -141,16 +149,115 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
   const cp2 = Math.max(cp1 + 2, Math.round(plannedTotal * 0.72));
   const segFinishedClock = currentMinute >= plannedTotal;
 
+  // Resolve available paired 3D finisher for 1v1 matches (preferring booked winner if both have one)
+  const callFinisherCandidate = useMemo(() => {
+    if (!currentSeg || currentSeg.type !== 'match' || currentSeg.participantIds.length !== 2) {
+      return null;
+    }
+    const orderedIds = [
+      ...currentSeg.participantIds.filter((id) => currentSeg.winnerIds.includes(id)),
+      ...currentSeg.participantIds.filter((id) => !currentSeg.winnerIds.includes(id)),
+    ];
+    for (const id of orderedIds) {
+      const move = resolveWrestlerFinisherMove(id);
+      if (move) {
+        const wrestler = state.roster.find((w) => w.id === id);
+        return { wrestlerId: id, wrestlerName: wrestler?.name ?? 'Superstar', move };
+      }
+    }
+    return null;
+  }, [currentSeg, state.roster]);
+
+  const handleCallFinisher = () => {
+    if (!callFinisherCandidate || finisherCalledForSeg || segFinishedClock) return;
+    window.clearTimeout(autoPairedHoldTimerRef.current);
+    setAutoPairedHoldActive(false);
+    setFinisherCalledForSeg(true);
+    setForcedFinisherWrestlerId(callFinisherCandidate.wrestlerId);
+    setForcedFinisherKey((k) => k + 1);
+    setAudiblePromptOpen(false);
+    setIsPlaying(true);
+    // Hold ONLY the minute ticker until Arena3DStage signals completion (event-driven, software-WebGL safe)
+    if (viewMode === '3d') {
+      setFinisherHoldActive(true);
+    }
+  };
+
+  const handleForcedFinisherComplete = () => {
+    window.clearTimeout(finisherHoldTimerRef.current);
+    setFinisherHoldActive(false);
+  };
+
+  const handleAutoPairedMoveActiveChange = (active: boolean) => {
+    window.clearTimeout(autoPairedHoldTimerRef.current);
+    setAutoPairedHoldActive(active && viewMode === '3d' && speed === 1);
+  };
+
+  // Generous 15s safety guard only while actively playing in 3D mode (never cuts short normal or software WebGL playback)
+  useEffect(() => {
+    if (!finisherHoldActive) return;
+    if (viewMode !== '3d' || segFinishedClock) {
+      setFinisherHoldActive(false);
+      return;
+    }
+    if (!isPlaying) return;
+    window.clearTimeout(finisherHoldTimerRef.current);
+    finisherHoldTimerRef.current = window.setTimeout(() => {
+      setFinisherHoldActive(false);
+    }, 15000);
+    return () => {
+      window.clearTimeout(finisherHoldTimerRef.current);
+    };
+  }, [finisherHoldActive, viewMode, isPlaying, segFinishedClock]);
+
+  // Safety guard for auto-latched paired moves (e.g. German Suplex) while playing at 1x in 3D mode
+  useEffect(() => {
+    if (!autoPairedHoldActive) return;
+    if (viewMode !== '3d' || segFinishedClock || speed !== 1) {
+      setAutoPairedHoldActive(false);
+      return;
+    }
+    if (!isPlaying) return;
+    window.clearTimeout(autoPairedHoldTimerRef.current);
+    autoPairedHoldTimerRef.current = window.setTimeout(() => {
+      setAutoPairedHoldActive(false);
+    }, 14000);
+    return () => {
+      window.clearTimeout(autoPairedHoldTimerRef.current);
+    };
+  }, [autoPairedHoldActive, viewMode, isPlaying, segFinishedClock, speed]);
+
   // Reset clock cleanly when moving to next segment
   useEffect(() => {
     setCurrentMinute(1);
     setAudiblePromptOpen(false);
     setIsPlaying(true);
+    setFinisherCalledForSeg(false);
+    setForcedFinisherWrestlerId(null);
+    setFinisherHoldActive(false);
+    setAutoPairedHoldActive(false);
+    window.clearTimeout(finisherHoldTimerRef.current);
+    window.clearTimeout(autoPairedHoldTimerRef.current);
   }, [segIndex]);
+
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(finisherHoldTimerRef.current);
+      window.clearTimeout(autoPairedHoldTimerRef.current);
+    };
+  }, []);
 
   // Minute-by-minute ticker loop with automatic mid-match audible pauses
   useEffect(() => {
-    if (phase !== 'live' || !currentSeg || !isPlaying || audiblePromptOpen || segFinishedClock) {
+    if (
+      phase !== 'live' ||
+      !currentSeg ||
+      !isPlaying ||
+      audiblePromptOpen ||
+      segFinishedClock ||
+      finisherHoldActive ||
+      autoPairedHoldActive
+    ) {
       return;
     }
 
@@ -190,6 +297,8 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
     isPlaying,
     audiblePromptOpen,
     segFinishedClock,
+    finisherHoldActive,
+    autoPairedHoldActive,
     speed,
     currentMinute,
     plannedTotal,
@@ -823,6 +932,10 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
                     sponsorDeal={state.sponsorDeal}
                     titleName={activeTitle?.name}
                     manualPyroKey={manualPyroKey}
+                    forcedFinisherKey={forcedFinisherKey}
+                    forcedFinisherWrestlerId={forcedFinisherWrestlerId}
+                    onForcedFinisherComplete={handleForcedFinisherComplete}
+                    onAutoPairedMoveActiveChange={handleAutoPairedMoveActiveChange}
                     onFirePyro={handleFirePyro}
                     onFinisherImpact={() => playFinisherImpact(soundEnabled)}
                     onSwitchToBroadcast={() => setViewMode('broadcast')}
@@ -870,7 +983,9 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
                       <span className="text-sm font-normal text-brand-dim"> / {plannedTotal}&apos;</span>
                     </div>
                     <span className="text-xs text-brand-body">
-                      {audiblePromptOpen
+                      {finisherHoldActive && callFinisherCandidate
+                        ? `Executing ${callFinisherCandidate.move.name}!`
+                        : audiblePromptOpen
                         ? 'Paused for producer audible'
                         : segFinishedClock
                         ? 'Bell sounded — segment complete'
@@ -879,9 +994,27 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
                         : 'Broadcast paused'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {!segFinishedClock && (
                       <>
+                        {callFinisherCandidate &&
+                          currentMinute >= Math.max(3, Math.round(plannedTotal * 0.6)) && (
+                            <button
+                              type="button"
+                              data-testid="call-finisher-btn"
+                              disabled={finisherCalledForSeg || segFinishedClock}
+                              onClick={handleCallFinisher}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded text-xs font-semibold border transition-colors whitespace-nowrap ${
+                                finisherCalledForSeg
+                                  ? 'bg-brand-elevated border-brand-line text-brand-dim cursor-not-allowed'
+                                  : 'bg-brand-accent hover:bg-brand-accent-hover border-brand-accent text-brand-accent-ink cursor-pointer'
+                              }`}
+                            >
+                              {finisherCalledForSeg
+                                ? `${callFinisherCandidate.move.shortLabel} Called`
+                                : `Call ${callFinisherCandidate.move.shortLabel}`}
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() => {

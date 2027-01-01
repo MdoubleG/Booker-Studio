@@ -15,7 +15,12 @@ import {
   WrestlerGearPattern,
   WrestlerHairStyle,
 } from './wrestlerArchetypes';
-import { evaluatePairedSequence, PairedInteractionKind } from './pairedInteractions';
+import {
+  evaluatePairedSequence,
+  evaluateSyncedPairedMove,
+  PairedInteractionKind,
+} from './pairedInteractions';
+import { getWrestlingMoveSpec, resolveWrestlerFinisherMove } from './wrestlingMoves';
 
 export type CameraPresetId =
   | 'auto'
@@ -119,6 +124,10 @@ export interface ActorTargetState {
   hasChair: boolean;
   hasTitleBelt: boolean;
   wearsEntranceGear: boolean;
+  pairedMoveClipId?: string;
+  pairedMoveTimeSec?: number;
+  pairedMoveAirborne?: boolean;
+  preservePairedTransform?: boolean;
 }
 
 export interface RefereeTargetState {
@@ -163,6 +172,13 @@ export interface ArenaMotionSignals {
 
 export type LowerThirdMode = 'entrance' | 'clash' | 'finish' | 'turn' | 'cashin' | null;
 
+export interface ForcedFinisherTrigger {
+  moveId: string;
+  attackerId: string;
+  elapsedSec: number;
+  triggerKey: number;
+}
+
 export interface ChoreographyInput {
   segment: BookedSegment;
   participants: Wrestler[];
@@ -175,6 +191,7 @@ export interface ChoreographyInput {
   segFinished: boolean;
   isTitleMatch: boolean;
   sponsorDeal?: ArenaSponsorDeal;
+  forcedFinisher?: ForcedFinisherTrigger | null;
 }
 
 export interface ChoreographyFrame {
@@ -1081,6 +1098,63 @@ export function evaluateChoreographyMotion(
     return { ...base, actors, referee, focusTarget, motion };
   }
 
+  // D0) Forced Player-Triggered Signature Finisher (frame-locked full playback regardless of minute beat)
+  if (input.forcedFinisher && !input.segFinished && !isPromo && count >= 2) {
+    const move = getWrestlingMoveSpec(input.forcedFinisher.moveId);
+    if (move && input.forcedFinisher.elapsedSec >= 0 && input.forcedFinisher.elapsedSec <= move.durationSec + 1.0) {
+      const fAttIdx = Math.max(
+        0,
+        input.participants.findIndex((p) => p.id === input.forcedFinisher!.attackerId)
+      );
+      const fDefIdx = (fAttIdx + 1) % count;
+      const fAtt = actors[fAttIdx];
+      const fDef = actors[fDefIdx];
+      if (fAtt && fDef) {
+        const clampedElapsed = Math.min(move.durationSec, input.forcedFinisher.elapsedSec);
+        const paired = evaluateSyncedPairedMove(
+          move,
+          clampedElapsed,
+          900 + input.forcedFinisher.triggerKey
+        );
+        fAtt.position = { ...paired.attackerPos };
+        fDef.position = { ...paired.defenderPos };
+        fAtt.yaw = paired.attackerYaw;
+        fDef.yaw = paired.defenderYaw;
+        fAtt.pose = paired.attackerPose;
+        fDef.pose = paired.defenderPose;
+        fAtt.pairedMoveClipId = paired.attackerPairedClipId;
+        fDef.pairedMoveClipId = paired.defenderPairedClipId;
+        fAtt.pairedMoveTimeSec = paired.pairedMoveTimeSec;
+        fDef.pairedMoveTimeSec = paired.pairedMoveTimeSec;
+        fAtt.pairedMoveAirborne = paired.attackerAirborne;
+        fDef.pairedMoveAirborne = paired.defenderAirborne;
+        fAtt.preservePairedTransform = paired.preservePairedTransform;
+        fDef.preservePairedTransform = paired.preservePairedTransform;
+        Object.assign(motion, paired.motionPatch);
+        if (paired.motionPatch.finisherActive) {
+          motion.finisherAttackerIdx = fAttIdx;
+        }
+        referee = {
+          visible: true,
+          position: { x: -1.85, y: RING_MAT_Y, z: -1.95 },
+          yaw: 0.72,
+          pose: 'ref_patrol',
+          countBeat: 0,
+        };
+        return {
+          ...base,
+          spotLabel: paired.spotLabel,
+          actors,
+          referee,
+          autoCamera: paired.autoCamera,
+          focusTarget: { x: 0.15, y: RING_MAT_Y + 1.15, z: 0 },
+          fovPulse: paired.fovPulse,
+          motion,
+        };
+      }
+    }
+  }
+
   // D) Active Wrestling Match Sub-Minute Choreography Sequences (4.2s cinematic exchange loops)
   const att = actors[attackerIdx];
   const def = count > 1 ? actors[defenderIdx] : undefined;
@@ -1272,7 +1346,9 @@ export function evaluateChoreographyMotion(
   if (beatId === 0) {
     if (beatText.includes('whip') || beatText.includes('ropes')) {
       seqVariant = 0;
-    } else if (beatText.includes('suplex') || beatText.includes('collar')) {
+    } else if (beatText.includes('suplex')) {
+      seqVariant = 2;
+    } else if (beatText.includes('collar')) {
       seqVariant = 3;
     } else if (beatText.includes('ddt')) {
       seqVariant = 4;
@@ -1287,6 +1363,7 @@ export function evaluateChoreographyMotion(
   const defenderStyle = input.participants[defenderIdx]?.style ?? 'Technician';
 
   const PAIRED_KINDS: Record<number, PairedInteractionKind> = {
+    2: 'german_suplex_paired',
     3: 'collar_tie_reversal',
     4: 'ddt_pin_drama',
     5: 'strike_block_counter',
@@ -1297,6 +1374,7 @@ export function evaluateChoreographyMotion(
   };
 
   if (PAIRED_KINDS[seqVariant]) {
+    const attackerFinisherMoveId = resolveWrestlerFinisherMove(input.participants[attackerIdx]?.id)?.id ?? null;
     const paired = evaluatePairedSequence({
       kind: PAIRED_KINDS[seqVariant],
       loop01: loop,
@@ -1304,6 +1382,7 @@ export function evaluateChoreographyMotion(
       attackerStyle,
       defenderStyle,
       attackerFinisherName: input.participants[attackerIdx]?.finisher,
+      attackerFinisherMoveId,
     });
     att.position = { ...paired.attackerPos };
     def.position = { ...paired.defenderPos };
@@ -1311,6 +1390,16 @@ export function evaluateChoreographyMotion(
     def.yaw = paired.defenderYaw;
     att.pose = paired.attackerPose;
     def.pose = paired.defenderPose;
+    if (paired.attackerPairedClipId && paired.defenderPairedClipId) {
+      att.pairedMoveClipId = paired.attackerPairedClipId;
+      def.pairedMoveClipId = paired.defenderPairedClipId;
+      att.pairedMoveTimeSec = paired.pairedMoveTimeSec;
+      def.pairedMoveTimeSec = paired.pairedMoveTimeSec;
+      att.pairedMoveAirborne = paired.attackerAirborne;
+      def.pairedMoveAirborne = paired.defenderAirborne;
+      att.preservePairedTransform = paired.preservePairedTransform;
+      def.preservePairedTransform = paired.preservePairedTransform;
+    }
     spotLabel = paired.spotLabel;
     autoCamera = paired.autoCamera;
     fovPulse = paired.fovPulse;

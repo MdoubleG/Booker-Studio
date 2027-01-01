@@ -100,12 +100,22 @@ test('raw_cena is seeded in RAW, registered to the Mixamo rigged FBX, and all 7 
     'knockdown',
     'recovery',
     'victory',
+    'gts_attacker',
+    'gts_defender',
+    'attitude_adjustment_attacker',
+    'attitude_adjustment_defender',
+    'german_suplex_attacker',
+    'german_suplex_defender',
   ]) {
     assert.ok(clipIds.has(expectedId), `Missing expected clip id: ${expectedId}`);
   }
 
   const uniqueUrls = new Set(clips.map((c) => c.sourceUrl));
-  assert.equal(uniqueUrls.size, 8, 'All 7 Mixamo FBX files plus the CC0 wrestling animation pack should be wired');
+  assert.equal(
+    uniqueUrls.size,
+    9,
+    'All 7 Mixamo FBX files plus the CC0 wrestling pack and Booker paired moves pack should be wired'
+  );
   for (const url of uniqueUrls) {
     const abs = resolve(publicDir, url.replace(/^\/+/, ''));
     assert.ok(existsSync(abs), `Missing animation file: ${abs}`);

@@ -7,6 +7,7 @@ import { loadAdaptedClip } from '../game/animationClipCache';
 import { AssetLoaderManager } from '../game/assetLoader';
 import {
   calibrateFloorProbesFromBindPose,
+  extractSkeletonRestPose,
   groundActorToRingMat,
 } from '../game/mixamoClipAdapter';
 import { Wrestler } from '../game/types';
@@ -342,6 +343,7 @@ export function Wrestler3DViewer({ wrestler }: Wrestler3DViewerProps) {
         actorGroup = root;
 
         floorProbes = calibrateFloorProbesFromBindPose(root, model, spec.targetHeightMeters);
+        const targetRestPose = extractSkeletonRestPose(model);
 
         // Load ONLY the combat idle clip (fast & faithful to combat idle viewer spec)
         const clips = resolveWrestlerClips(spec);
@@ -355,7 +357,13 @@ export function Wrestler3DViewer({ wrestler }: Wrestler3DViewerProps) {
           if (obj.name) validNodeNames.add(obj.name);
         });
 
-        const adapted = await loadAdaptedClip(idleSpec, rawHeight, hipsBoneName, rawHipsHeight);
+        const adapted = await loadAdaptedClip(
+          idleSpec,
+          rawHeight,
+          hipsBoneName,
+          rawHipsHeight,
+          targetRestPose
+        );
         if (disposed) return;
 
         const animMixer = new THREE.AnimationMixer(model);

@@ -187,6 +187,8 @@ export function coordinateMatchActors(
     for (let j = i + 1; j < next.length; j++) {
       const a = next[i];
       const b = next[j];
+      // Preserve authored contact offsets for locked dual-rig wrestling moves
+      if (a.preservePairedTransform && b.preservePairedTransform) continue;
       // Only enforce ring separation when both wrestlers are roughly at mat elevation (skip ramp entrances & aerials)
       if (Math.abs(a.position.y - b.position.y) > 0.65) continue;
       if (isOutsideRingBounds(a.position.z, ringHalfExtent) || isOutsideRingBounds(b.position.z, ringHalfExtent)) continue;
@@ -234,10 +236,11 @@ export function coordinateMatchActors(
   }
 
   // For active 1v1 exchanges inside the ring, orient each wrestler cleanly toward their opponent
-  // without overriding rope-run direction, turnbuckle climbs, or crowd taunts/celebrations
+  // without overriding rope-run direction, turnbuckle climbs, crowd taunts, or locked dual-rig moves
   if (next.length >= 2) {
     const a = next[0];
     const b = next[1];
+    const preservePair = Boolean(a.preservePairedTransform && b.preservePairedTransform);
     const preserveHeading = (p: WrestlerPoseId) =>
       p === 'victory_belt' ||
       p === 'taunt' ||
@@ -249,7 +252,7 @@ export function coordinateMatchActors(
       Math.abs(a.position.z) <= ringHalfExtent + 0.3 &&
       Math.abs(b.position.z) <= ringHalfExtent + 0.3;
 
-    if (bothInRing) {
+    if (bothInRing && !preservePair) {
       const dx = b.position.x - a.position.x;
       const dz = b.position.z - a.position.z;
       if (Math.hypot(dx, dz) > 0.05) {

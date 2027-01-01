@@ -7,6 +7,7 @@ import {
   BoneFloorProbe,
   calibrateFloorProbesFromBindPose,
   clampInsideRing,
+  extractSkeletonRestPose,
   getArenaSurfaceY,
   groundActorToRingMat,
   isOnEntranceRampOrStage,
@@ -138,8 +139,9 @@ export async function loadRiggedModelActor(
     root.position.set(0, RING_MAT_Y, 0);
     root.add(model);
 
-    // Calibrate exact per-character foot & body floor probes in bind pose BEFORE playing animations
+    // Calibrate exact per-character foot & body floor probes + bind-pose rest orientations BEFORE playing animations
     const floorProbes = calibrateFloorProbesFromBindPose(root, model, spec.targetHeightMeters);
+    const targetRestPose = extractSkeletonRestPose(model);
 
     const shadowGeo = new THREE.PlaneGeometry(1.05, 1.05);
     const shadowMat = new THREE.MeshBasicMaterial({
@@ -163,7 +165,14 @@ export async function loadRiggedModelActor(
     const clipSpecs = resolveWrestlerClips(spec);
     await Promise.all(
       clipSpecs.map(async (cs) => {
-        const adapted = await loadAdaptedClip(cs, rawHeight, hipsBoneName, rawHipsHeight);
+        const adapted = await loadAdaptedClip(
+          cs,
+          rawHeight,
+          hipsBoneName,
+          rawHipsHeight,
+          targetRestPose,
+          rawHeight / spec.targetHeightMeters
+        );
         if (adapted) {
           const keptTracks = adapted.tracks.filter((track) => {
             const dotIdx = track.name.indexOf('.');
@@ -228,26 +237,59 @@ export function updateRiggedModelActor(
   target: ActorTargetState,
   dt: number,
   animCtx?: MatchAnimContext,
-  currentMatSurfaceY: number = RING_MAT_Y
+  currentMatSurfaceY: number = RING_MAT_Y,
+  pairBaseOffsetY: number = 0
 ): void {
-  if (animCtx?.tempoScale !== undefined) {
-    actor.controller.setTimeScale(animCtx.tempoScale);
-  }
-  if (animCtx?.fatigue01 !== undefined) {
-    actor.controller.setExhaustion(animCtx.fatigue01);
-  }
-  const selection = mapPoseToAnimSelection(target.pose, animCtx);
-  if (selection.preferredClipId !== actor.lastAnimClipId || selection.state !== actor.lastAnimState) {
-    const force = selection.state === 'victory' || selection.state === 'defeat';
-    const playedPreferred = actor.controller.playClip(selection.preferredClipId, { forceRestart: force });
-    if (!playedPreferred) {
-      actor.controller.playState(selection.state, selection.variantIndex, { forceRestart: force });
+  const isPairedLocked = Boolean(target.pairedMoveClipId);
+  if (isPairedLocked && target.pairedMoveClipId) {
+    // Keep both rigs strictly frame-locked at 1.0x speed (ignore fatigue tempo drift during paired moves)
+    actor.controller.setTimeScale(1.0);
+    actor.controller.setExhaustion(0);
+    if (actor.lastAnimClipId !== target.pairedMoveClipId) {
+      const played = actor.controller.playClip(target.pairedMoveClipId, {
+        crossfadeSec: 0.12,
+        loop: false,
+        timeScale: 1.0,
+      });
+      if (!played) {
+        const selection = mapPoseToAnimSelection(target.pose, animCtx);
+        actor.controller.playState(selection.state, selection.variantIndex, { crossfadeSec: 0.12 });
+      }
+      const snap = actor.controller.getSnapshot();
+      actor.lastAnimState = snap.activeState;
+      actor.lastAnimClipId = snap.activeClipId;
     }
-    const snap = actor.controller.getSnapshot();
-    actor.lastAnimState = snap.activeState;
-    actor.lastAnimClipId = snap.activeClipId;
+    actor.controller.update(dt);
+    if (
+      target.pairedMoveTimeSec !== undefined &&
+      actor.lastAnimClipId === target.pairedMoveClipId
+    ) {
+      const snap = actor.controller.getSnapshot();
+      const tol = target.pairedMoveTimeSec >= 0.08 ? 0.025 : 0.08;
+      if (Math.abs(snap.clipTime - target.pairedMoveTimeSec) > tol) {
+        actor.controller.seekTo(target.pairedMoveTimeSec);
+      }
+    }
+  } else {
+    if (animCtx?.tempoScale !== undefined) {
+      actor.controller.setTimeScale(animCtx.tempoScale);
+    }
+    if (animCtx?.fatigue01 !== undefined) {
+      actor.controller.setExhaustion(animCtx.fatigue01);
+    }
+    const selection = mapPoseToAnimSelection(target.pose, animCtx);
+    if (selection.preferredClipId !== actor.lastAnimClipId || selection.state !== actor.lastAnimState) {
+      const force = selection.state === 'victory' || selection.state === 'defeat';
+      const playedPreferred = actor.controller.playClip(selection.preferredClipId, { forceRestart: force });
+      if (!playedPreferred) {
+        actor.controller.playState(selection.state, selection.variantIndex, { forceRestart: force });
+      }
+      const snap = actor.controller.getSnapshot();
+      actor.lastAnimState = snap.activeState;
+      actor.lastAnimClipId = snap.activeClipId;
+    }
+    actor.controller.update(dt);
   }
-  actor.controller.update(dt);
 
   // Respect negative-Z entrance ramp & stage coordinates instead of pulling ramp entrants into the ring
   const onRampOrOutside =
@@ -268,7 +310,8 @@ export function updateRiggedModelActor(
   const targetY = targetSurfaceY + directorLift;
 
   // Smoothly damp un-offset logicalPos (NEVER lerping from the post-grounding root.position.y!)
-  const posAlpha = dt > 0 ? 1 - Math.exp(-14 * dt) : 1;
+  const dampRate = target.preservePairedTransform ? 24 : 14;
+  const posAlpha = dt > 0 ? 1 - Math.exp(-dampRate * dt) : 1;
   const distSq =
     (posX - actor.logicalPos.x) ** 2 +
     (posZ - actor.logicalPos.z) ** 2;
@@ -294,10 +337,16 @@ export function updateRiggedModelActor(
   const surfaceY = getArenaSurfaceY(actor.logicalPos.x, actor.logicalPos.z, currentMatSurfaceY);
   const elevationAboveSurface = actor.logicalPos.y - surfaceY;
   const isAirborne =
+    Boolean(target.pairedMoveAirborne) ||
     AIRBORNE_POSES.has(target.pose) ||
     actor.lastAnimClipId === 'aerial_leap' ||
     actor.lastAnimClipId === 'climb' ||
     elevationAboveSurface > 0.06;
+
+  // Weld airborne paired partner vertically to grounded carrier's grounding adjustment (prevents shoulder carry gaps)
+  if (isAirborne && target.preservePairedTransform && pairBaseOffsetY !== 0) {
+    actor.root.position.y += pairBaseOffsetY;
+  }
 
   if (actor.floorProbes.length > 0) {
     const landingBlend = actor.wasAirborne && !isAirborne && dt > 0

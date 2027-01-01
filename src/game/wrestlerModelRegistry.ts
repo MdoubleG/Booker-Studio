@@ -1,5 +1,6 @@
 import type { WrestlerAnimState } from './wrestlerAnimationController';
 import type { WrestlerArchetypeId } from './wrestlerArchetypes';
+import type { RootMotionMode } from './mixamoClipAdapter';
 
 export type ModelFormat = 'glb' | 'fbx';
 
@@ -14,6 +15,8 @@ export interface WrestlerModelClipSpec {
   trimEndSec?: number;
   loop?: boolean;
   returnToState?: WrestlerAnimState;
+  /** Defaults to 'in_place'. Use 'paired_local' for dual-rig moves sharing a ring-center pair anchor. */
+  rootMotionMode?: RootMotionMode;
 }
 
 export interface WrestlerModelSpec {
@@ -367,6 +370,61 @@ export const DEFAULT_MIXAMO_CLIP_SET: readonly WrestlerModelClipSpec[] = [
     sourceUrl: CC0_WRESTLING_PACK_URL,
     clipName: 'cc0_victory_chant',
     loop: true,
+  },
+  // --- Phase 2 Paired Prototype Wrestling Moves (Original Dual-Rig Pack, paired_local) ---
+  {
+    id: 'gts_attacker',
+    state: 'grapple',
+    label: 'GTS (Attacker)',
+    sourceUrl: '/models/animations/wrestling/booker_wrestling_moves_pack.glb',
+    clipName: 'gts_attacker',
+    loop: false,
+    rootMotionMode: 'paired_local',
+  },
+  {
+    id: 'gts_defender',
+    state: 'knockdown',
+    label: 'GTS (Defender)',
+    sourceUrl: '/models/animations/wrestling/booker_wrestling_moves_pack.glb',
+    clipName: 'gts_defender',
+    loop: false,
+    rootMotionMode: 'paired_local',
+  },
+  {
+    id: 'attitude_adjustment_attacker',
+    state: 'grapple',
+    label: 'Attitude Adjustment (Attacker)',
+    sourceUrl: '/models/animations/wrestling/booker_wrestling_moves_pack.glb',
+    clipName: 'attitude_adjustment_attacker',
+    loop: false,
+    rootMotionMode: 'paired_local',
+  },
+  {
+    id: 'attitude_adjustment_defender',
+    state: 'knockdown',
+    label: 'Attitude Adjustment (Defender)',
+    sourceUrl: '/models/animations/wrestling/booker_wrestling_moves_pack.glb',
+    clipName: 'attitude_adjustment_defender',
+    loop: false,
+    rootMotionMode: 'paired_local',
+  },
+  {
+    id: 'german_suplex_attacker',
+    state: 'grapple',
+    label: 'German Suplex (Attacker)',
+    sourceUrl: '/models/animations/wrestling/booker_wrestling_moves_pack.glb',
+    clipName: 'german_suplex_attacker',
+    loop: false,
+    rootMotionMode: 'paired_local',
+  },
+  {
+    id: 'german_suplex_defender',
+    state: 'knockdown',
+    label: 'German Suplex (Defender)',
+    sourceUrl: '/models/animations/wrestling/booker_wrestling_moves_pack.glb',
+    clipName: 'german_suplex_defender',
+    loop: false,
+    rootMotionMode: 'paired_local',
   },
 ];
 

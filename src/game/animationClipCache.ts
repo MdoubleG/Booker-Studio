@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import { AssetLoaderManager } from './assetLoader';
-import { adaptMixamoClip } from './mixamoClipAdapter';
+import {
+  adaptMixamoClip,
+  extractSkeletonRestPose,
+  SkeletonRestPose,
+} from './mixamoClipAdapter';
 import type { WrestlerModelClipSpec } from './wrestlerModelRegistry';
 
 interface CachedRawClipPack {
   clips: THREE.AnimationClip[];
   rigHeight: number;
   hipsHeight: number | null;
+  restPose: SkeletonRestPose;
 }
 
 const rawClipCache = new Map<string, Promise<CachedRawClipPack | null>>();
@@ -63,9 +68,9 @@ function measureRigMetrics(
 }
 
 /**
- * Extracts and caches ONLY the AnimationClips + rigHeight/hipsHeight from an FBX/GLB animation file
- * (including multi-clip GLB animation packs), immediately disposing embedded mesh
- * geometries/materials so repeated wrestlers never retain duplicate multi-MB meshes in memory.
+ * Extracts and caches ONLY the AnimationClips + rigHeight/hipsHeight + bind-pose rest orientations
+ * from an FBX/GLB animation file (including multi-clip GLB animation packs), immediately disposing
+ * embedded mesh geometries/materials so repeated wrestlers never retain duplicate multi-MB meshes in memory.
  */
 export async function loadAnimationClipPack(sourceUrl: string): Promise<CachedRawClipPack | null> {
   if (rawClipCache.has(sourceUrl)) {
@@ -80,6 +85,7 @@ export async function loadAnimationClipPack(sourceUrl: string): Promise<CachedRa
         : await AssetLoaderManager.loadFbx(sourceUrl);
 
       const { rigHeight, hipsHeight } = measureRigMetrics(obj);
+      const restPose = extractSkeletonRestPose(obj);
       const clips = (obj.animations ?? []).map((c) => c.clone());
 
       // Release cloned mesh geometries/materials — only the AnimationClips & metrics are retained
@@ -95,7 +101,7 @@ export async function loadAnimationClipPack(sourceUrl: string): Promise<CachedRa
       });
 
       if (clips.length === 0) return null;
-      return { clips, rigHeight, hipsHeight };
+      return { clips, rigHeight, hipsHeight, restPose };
     } catch (err) {
       console.warn(`[AnimationClipCache] Failed to load animation clip from ${sourceUrl}:`, err);
       return null;
@@ -109,7 +115,12 @@ export async function loadAnimationClipPack(sourceUrl: string): Promise<CachedRa
 export async function loadAnimationClipOnly(
   sourceUrl: string,
   clipName?: string
-): Promise<{ clip: THREE.AnimationClip; rigHeight: number; hipsHeight: number | null } | null> {
+): Promise<{
+  clip: THREE.AnimationClip;
+  rigHeight: number;
+  hipsHeight: number | null;
+  restPose: SkeletonRestPose;
+} | null> {
   const pack = await loadAnimationClipPack(sourceUrl);
   if (!pack || pack.clips.length === 0) return null;
   if (clipName) {
@@ -117,24 +128,40 @@ export async function loadAnimationClipOnly(
       pack.clips.find((c) => c.name === clipName) ??
       pack.clips.find((c) => c.name.startsWith(clipName));
     if (exact) {
-      return { clip: exact, rigHeight: pack.rigHeight, hipsHeight: pack.hipsHeight };
+      return {
+        clip: exact,
+        rigHeight: pack.rigHeight,
+        hipsHeight: pack.hipsHeight,
+        restPose: pack.restPose,
+      };
     }
     return null;
   }
-  return { clip: pack.clips[0], rigHeight: pack.rigHeight, hipsHeight: pack.hipsHeight };
+  return {
+    clip: pack.clips[0],
+    rigHeight: pack.rigHeight,
+    hipsHeight: pack.hipsHeight,
+    restPose: pack.restPose,
+  };
 }
 
 /**
- * Returns a cached, height/pelvis-scaled, ring-safe AnimationClip adapted for a target character rig.
+ * Returns a cached, height/pelvis-scaled, bind-pose-retargeted, ring-safe AnimationClip
+ * adapted for a target character rig.
  */
 export async function loadAdaptedClip(
   spec: WrestlerModelClipSpec,
   characterHeight: number,
   hipsBoneName = 'mixamorigHips',
-  characterHipsHeight?: number
+  characterHipsHeight?: number,
+  targetRestPose?: SkeletonRestPose,
+  pairedWorldToLocalScale?: number
 ): Promise<THREE.AnimationClip | null> {
   const hipsKey = characterHipsHeight !== undefined ? characterHipsHeight.toFixed(3) : 'auto';
-  const cacheKey = `${spec.id}|${spec.sourceUrl}|${spec.clipName ?? ''}|${characterHeight.toFixed(3)}|${hipsKey}|${hipsBoneName}`;
+  const mode = spec.rootMotionMode ?? 'in_place';
+  const rigSig = targetRestPose?.signature ?? 'raw';
+  const wsKey = mode === 'paired_local' ? (pairedWorldToLocalScale ?? 1).toFixed(4) : 'std';
+  const cacheKey = `${spec.id}|${spec.sourceUrl}|${spec.clipName ?? ''}|${characterHeight.toFixed(3)}|${hipsKey}|${hipsBoneName}|${mode}|${rigSig}|${wsKey}`;
   const existing = adaptedClipCache.get(cacheKey);
   if (existing) return existing;
 
@@ -147,12 +174,15 @@ export async function loadAdaptedClip(
     animationRigHeight: raw.rigHeight,
     characterHipsHeight: characterHipsHeight,
     animationHipsHeight: raw.hipsHeight ?? undefined,
+    sourceRestPose: targetRestPose ? raw.restPose : undefined,
+    targetRestPose,
     hipsBoneName,
-    rootMotionMode: 'in_place',
+    rootMotionMode: mode,
+    pairedWorldToLocalScale,
     trimStartSec: spec.trimStartSec,
     trimEndSec: spec.trimEndSec,
     stripMissingReferenceTracks: true,
-    minHipsLocalY: Math.max(0.02, refHips * 0.04),
+    minHipsLocalY: mode === 'paired_local' ? 0.02 : Math.max(0.02, refHips * 0.04),
   });
 
   adaptedClipCache.set(cacheKey, adapted.clip);
