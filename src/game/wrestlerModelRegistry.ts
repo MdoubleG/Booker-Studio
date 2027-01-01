@@ -401,21 +401,21 @@ export function resetWrestlerModelRegistryForTest(): void {
   registry.clear();
 }
 
-// --- Existing verified John Cena Mixamo FBX (65-bone skeleton) ---
+// --- Upgraded PBR-textured John Cena GLB (preserved 65-bone Mixamo skeleton) ---
 registerWrestlerModel({
   wrestlerId: 'raw_cena',
   displayName: 'John Cena',
-  modelUrl: '/models/characters/john_cena_mixamo_rigged.fbx',
-  format: 'fbx',
+  modelUrl: '/models/characters/john_cena.glb',
+  format: 'glb',
   targetHeightMeters: 1.94,
   hipsBoneName: 'mixamorigHips',
   archetype: 'heavyweight_powerhouse',
 });
 registerWrestlerModel({
   wrestlerId: 'demo_john_cena_fbx',
-  displayName: 'John Cena (Mixamo FBX)',
-  modelUrl: '/models/characters/john_cena_mixamo_rigged.fbx',
-  format: 'fbx',
+  displayName: 'John Cena (Mixamo Rig)',
+  modelUrl: '/models/characters/john_cena.glb',
+  format: 'glb',
   targetHeightMeters: 1.94,
   hipsBoneName: 'mixamorigHips',
   archetype: 'heavyweight_powerhouse',
@@ -468,7 +468,7 @@ registerWrestlerModel({
   archetype: 'giant',
 });
 
-// --- 5 Private Development WWE Wrestler Prototypes (Clean MPFB2 CC0 Meshes, 52-bone Mixamo Rig) ---
+// --- 28 Private Development WWE Wrestler Prototypes (Clean MPFB2 CC0 Meshes, 52-bone Mixamo Rig) ---
 // NOTE: Private development prototypes only; see public/models/LICENSES.md for IP/likeness notices.
 registerWrestlerModel({
   wrestlerId: 'raw_seth',
@@ -515,3 +515,212 @@ registerWrestlerModel({
   hipsBoneName: 'mixamorigHips',
   archetype: 'technical_wrestler',
 });
+registerWrestlerModel({
+  wrestlerId: 'raw_drew',
+  displayName: 'Drew McIntyre',
+  modelUrl: '/models/characters/drew_mcintyre.glb',
+  format: 'glb',
+  targetHeightMeters: 1.96,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'heavyweight_powerhouse',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_gunther',
+  displayName: 'Gunther',
+  modelUrl: '/models/characters/gunther.glb',
+  format: 'glb',
+  targetHeightMeters: 1.93,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'heavyweight_powerhouse',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_sami',
+  displayName: 'Sami Zayn',
+  modelUrl: '/models/characters/sami_zayn.glb',
+  format: 'glb',
+  targetHeightMeters: 1.85,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'technical_wrestler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_rhea',
+  displayName: 'Rhea Ripley',
+  modelUrl: '/models/characters/rhea_ripley.glb',
+  format: 'glb',
+  targetHeightMeters: 1.73,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'heavyweight_powerhouse',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_liv',
+  displayName: 'Liv Morgan',
+  modelUrl: '/models/characters/liv_morgan.glb',
+  format: 'glb',
+  targetHeightMeters: 1.63,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'athletic_all_rounder',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_sheamus',
+  displayName: 'Sheamus',
+  modelUrl: '/models/characters/sheamus.glb',
+  format: 'glb',
+  targetHeightMeters: 1.93,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'brawler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_bron',
+  displayName: 'Bron Breakker',
+  modelUrl: '/models/characters/bron_breakker.glb',
+  format: 'glb',
+  targetHeightMeters: 1.84,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'heavyweight_powerhouse',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_finn',
+  displayName: 'Finn Balor',
+  modelUrl: '/models/characters/finn_balor.glb',
+  format: 'glb',
+  targetHeightMeters: 1.80,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'technical_wrestler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_iyo',
+  displayName: 'Iyo Sky',
+  modelUrl: '/models/characters/iyo_sky.glb',
+  format: 'glb',
+  targetHeightMeters: 1.58,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'high_flyer',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_jey',
+  displayName: 'Jey Uso',
+  modelUrl: '/models/characters/jey_uso.glb',
+  format: 'glb',
+  targetHeightMeters: 1.88,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'athletic_all_rounder',
+});
+// --- Remaining 13 RAW Superstars (Completing 26/26 RAW 3D Rigged Roster) ---
+registerWrestlerModel({
+  wrestlerId: 'raw_jd',
+  displayName: 'JD McDonagh',
+  modelUrl: '/models/characters/jd_mcdonagh.glb',
+  format: 'glb',
+  targetHeightMeters: 1.78,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'technical_wrestler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_dom',
+  displayName: 'Dominik Mysterio',
+  modelUrl: '/models/characters/dominik_mysterio.glb',
+  format: 'glb',
+  targetHeightMeters: 1.85,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'high_flyer',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_priest',
+  displayName: 'Damian Priest',
+  modelUrl: '/models/characters/damian_priest.glb',
+  format: 'glb',
+  targetHeightMeters: 1.96,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'heavyweight_powerhouse',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_bronson',
+  displayName: 'Bronson Reed',
+  modelUrl: '/models/characters/bronson_reed.glb',
+  format: 'glb',
+  targetHeightMeters: 1.83,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'heavyweight_powerhouse',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_kaiser',
+  displayName: 'Ludwig Kaiser',
+  modelUrl: '/models/characters/ludwig_kaiser.glb',
+  format: 'glb',
+  targetHeightMeters: 1.91,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'technical_wrestler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_gable',
+  displayName: 'Chad Gable',
+  modelUrl: '/models/characters/chad_gable.glb',
+  format: 'glb',
+  targetHeightMeters: 1.73,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'technical_wrestler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_penta',
+  displayName: 'Penta',
+  modelUrl: '/models/characters/penta.glb',
+  format: 'glb',
+  targetHeightMeters: 1.80,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'high_flyer',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_ilja',
+  displayName: 'Ilja Dragunov',
+  modelUrl: '/models/characters/ilja_dragunov.glb',
+  format: 'glb',
+  targetHeightMeters: 1.78,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'brawler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_becky',
+  displayName: 'Becky Lynch',
+  modelUrl: '/models/characters/becky_lynch.glb',
+  format: 'glb',
+  targetHeightMeters: 1.68,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'brawler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_lyra',
+  displayName: 'Lyra Valkyria',
+  modelUrl: '/models/characters/lyra_valkyria.glb',
+  format: 'glb',
+  targetHeightMeters: 1.60,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'high_flyer',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_raquel',
+  displayName: 'Raquel Rodriguez',
+  modelUrl: '/models/characters/raquel_rodriguez.glb',
+  format: 'glb',
+  targetHeightMeters: 1.83,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'heavyweight_powerhouse',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_shayna',
+  displayName: 'Shayna Baszler',
+  modelUrl: '/models/characters/shayna_baszler.glb',
+  format: 'glb',
+  targetHeightMeters: 1.70,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'technical_wrestler',
+});
+registerWrestlerModel({
+  wrestlerId: 'raw_zoey',
+  displayName: 'Zoey Stark',
+  modelUrl: '/models/characters/zoey_stark.glb',
+  format: 'glb',
+  targetHeightMeters: 1.70,
+  hipsBoneName: 'mixamorigHips',
+  archetype: 'athletic_all_rounder',
+});
+

@@ -3,6 +3,7 @@ import {
   Championship,
   ChemistryPair,
   CommentaryBeat,
+  ContenderShot,
   CustomMatchType,
   Faction,
   FinishType,
@@ -20,7 +21,12 @@ import {
   Wrestler,
 } from './types';
 import { PROMO_TYPE_META } from './catalog';
-import { getStalenessCheck } from './history';
+import {
+  checkBlowoffEligibility,
+  getStalenessCheck,
+  getStorylineStatus,
+  hasDirectFeudFaceoff,
+} from './history';
 import { getSegmentFactionBonus } from './factions';
 import { getCrowdReaction } from './deals';
 import { evaluateStyleMatchup } from './chemistry';
@@ -210,6 +216,8 @@ export function calculateMatchScore(
     currentWeek?: number;
     customMatchTypes?: CustomMatchType[];
     factions?: Faction[];
+    contenderShots?: ContenderShot[];
+    pleHypeBonus?: number;
   }
 ): {
   score: number;
@@ -247,8 +255,10 @@ export function calculateMatchScore(
   const avgCondition = participants.reduce((a, w) => a + w.condition, 0) / participants.length;
   const avgMomentum = participants.reduce((a, w) => a + w.momentum, 0) / participants.length;
 
-  // Base quality: workrate weighted with weakest-link drag (tougher baseline so cold TV matches need heat & build)
-  let score = (avgRing * 0.56 + minRing * 0.14 + avgPop * 0.18 + avgMomentum * 0.12) * 0.72;
+  // Base quality: tougher rating curve so 4.25★+ requires genuine heat, chemistry, & fresh matchups
+  const baseTalentScore =
+    (avgRing * 0.56 + minRing * 0.14 + avgPop * 0.18 + avgMomentum * 0.12) * 0.665;
+  let score = baseTalentScore;
   breakdown.push({ label: 'Talent & Momentum Base', delta: Math.round(score * 10) / 10, tone: 'neutral' });
 
   // Road agent focus
@@ -291,28 +301,48 @@ export function calculateMatchScore(
     notes.push(`Cheap finish dampened crowd (${finishMeta.label})`);
   }
 
-  // Determine big-show blowoff eligibility
+  // Determine validated direct-rival blowoff eligibility
   const currentWeek = options?.currentWeek;
-  const isBlowoff = Boolean(
-    storyline &&
-      storyline.active &&
-      (isPpv || (currentWeek !== undefined && currentWeek >= storyline.targetBlowoffWeek)) &&
-      storyline.segmentsRun >= 2
+  const directFaceoff = hasDirectFeudFaceoff(segment.participantIds, storyline);
+  const explicitBlowoff = Boolean(
+    segment.isBlowoff && checkBlowoffEligibility(segment, storyline).eligible
   );
+  const implicitPpvBlowoff = Boolean(
+    isPpv &&
+      storyline &&
+      storyline.active &&
+      storyline.segmentsRun >= 2 &&
+      directFaceoff &&
+      (storyline.heat >= 75 ||
+        (storyline.targetBlowoffWeek !== undefined &&
+          currentWeek !== undefined &&
+          currentWeek >= storyline.targetBlowoffWeek))
+  );
+  const isBlowoff = explicitBlowoff || implicitPpvBlowoff;
 
-  // Storyline heat bonus & big-show blowoff payoff
+  // Storyline heat bonus, feud staleness backlash & validated direct-faceoff blowoff payoff
   let blowoffHeatBoost = 0;
+  let feudStaleHeatPenalty = 0;
   if (storyline && storyline.active) {
-    const heatBoost = storyline.heat * 0.08 + storyline.intensity * 1.2;
+    const heatBoost = storyline.heat * 0.075 + storyline.intensity * 1.0;
     score += heatBoost;
     addFactor('Storyline Heat', heatBoost);
     notes.push(`Rivalry heat bonus (${storyline.heat}/100)`);
+
+    const stStatus = getStorylineStatus(storyline, currentWeek ?? 1);
+    if (stStatus.stalenessPenalty > 0 && !isBlowoff) {
+      score -= stStatus.stalenessPenalty;
+      feudStaleHeatPenalty = Math.round(stStatus.stalenessPenalty * 2.2);
+      addFactor('Stale Feud Backlash', -stStatus.stalenessPenalty);
+      notes.push(`Audience fatigued by dragged-out feud (-${stStatus.stalenessPenalty.toFixed(1)})`);
+    }
+
     if (isBlowoff) {
-      const payoff = clamp(7 + Math.min(3, storyline.segmentsRun - 2) + storyline.heat * 0.025, 7, 12);
+      const payoff = clamp(6.5 + Math.min(3, storyline.segmentsRun - 2) + storyline.heat * 0.025, 6.5, 11.5);
       score += payoff;
-      blowoffHeatBoost = 12;
-      addFactor('Big-Show Blowoff', payoff);
-      notes.push(`Big-show blowoff payoff (+${payoff.toFixed(1)})`);
+      blowoffHeatBoost = 14;
+      addFactor('Direct Feud Blowoff', payoff);
+      notes.push(`Direct feud blowoff payoff (+${payoff.toFixed(1)})`);
     }
   }
 
@@ -340,12 +370,53 @@ export function calculateMatchScore(
     }
   }
 
-  // Championship stake
+  // Championship stake & #1 Contender / PLE multipliers
+  let contenderHeatBoost = 0;
   if (championship) {
     const champBoost = championship.prestige * 0.055;
     score += champBoost;
     addFactor('Championship Stakes', champBoost);
     notes.push(`Title match stakes (+${champBoost.toFixed(1)})`);
+
+    const activeShot = (options?.contenderShots ?? []).find(
+      (shot) =>
+        shot.championshipId === championship.id &&
+        participants.some((p) => p.id === shot.wrestlerId)
+    );
+    if (activeShot) {
+      score += 3.8;
+      contenderHeatBoost += 10;
+      addFactor('#1 Contender Cash-In', 3.8);
+      notes.push(`Earned #1 Contender title shot elevates stakes (+3.8)`);
+    }
+
+    if (isPpv) {
+      score += 2.6;
+      contenderHeatBoost += 7;
+      addFactor('PLE Title Spotlight', 2.6);
+    } else if (segment.isMainEvent) {
+      score += 2.2;
+      contenderHeatBoost += 5;
+      addFactor('TV Main Event Title', 2.2);
+      notes.push('Title defense headlines the weekly broadcast (+2.2)');
+    } else {
+      score -= 3.5;
+      contenderHeatBoost -= 6;
+      addFactor('Undercard Title Slot', -3.5);
+      notes.push('TV title match felt diminished outside the Main Event (-3.5)');
+    }
+  } else if (segment.isContenderMatch) {
+    score += 2.6;
+    contenderHeatBoost += 8;
+    addFactor('#1 Contender Stakes', 2.6);
+    notes.push('#1 Contender stakes on the line (+2.6)');
+  }
+
+  if (isPpv && isBlowoff && storyline && storyline.heat >= 70) {
+    score += 2.5;
+    contenderHeatBoost += 6;
+    addFactor('PLE Feud Payoff', 2.5);
+    notes.push('Heated PLE blowoff atmosphere (+2.5)');
   }
 
   // Chemistry
@@ -411,10 +482,22 @@ export function calculateMatchScore(
 
   // Fatigue drag
   if (avgCondition < 80) {
-    const penalty = (80 - avgCondition) * 0.34;
+    const penalty = (80 - avgCondition) * 0.36;
     score -= penalty;
     addFactor('Fatigue Drag', -penalty);
     notes.push(`Fatigue slowed execution (-${penalty.toFixed(1)})`);
+  }
+
+  // TV Overexposure fatigue (working 4+ consecutive weeks in matches without rest or promo breather)
+  const overexposed = participants
+    .filter((w) => (w.consecutiveMatchWeeks ?? 0) >= 4)
+    .sort((a, b) => (b.consecutiveMatchWeeks ?? 0) - (a.consecutiveMatchWeeks ?? 0));
+  if (overexposed.length > 0 && !isBlowoff) {
+    const streak = overexposed[0].consecutiveMatchWeeks ?? 4;
+    const pen = streak >= 6 ? 6.0 : streak === 5 ? 4.5 : 3.0;
+    score -= pen;
+    addFactor('TV Overexposure', -pen);
+    notes.push(`${overexposed[0].name} overexposed (${streak} straight match weeks, -${pen.toFixed(1)})`);
   }
 
   // Runtime sweet spot check
@@ -428,19 +511,19 @@ export function calculateMatchScore(
     addFactor('Overlong Pacing', -5);
     notes.push('Dragged without ring psychology');
   } else if (segment.plannedMinutes >= 18 && avgPsych >= 84) {
-    score += 2.5;
-    addFactor('Epic Pacing', 2.5);
+    score += 2.2;
+    addFactor('Epic Pacing', 2.2);
     notes.push('Epic pacing unlocked by psychology');
   }
 
   // Main event / PPV atmosphere
   if (segment.isMainEvent) {
-    score += 2.2;
-    addFactor('Main Event Slot', 2.2);
+    score += 1.8;
+    addFactor('Main Event Slot', 1.8);
   }
   if (isPpv) {
-    score += 3.5;
-    addFactor('PPV Atmosphere', 3.5);
+    score += 3.0;
+    addFactor('PPV Atmosphere', 3.0);
   }
 
   // Live tactical producer calls
@@ -461,6 +544,12 @@ export function calculateMatchScore(
     addFactor('Producer Audibles', callDelta);
   }
 
+  // Soft diminishing returns on heavily stacked positive modifiers to protect top-tier star ratings
+  const netMod = score - baseTalentScore;
+  if (netMod > 18) {
+    score = baseTalentScore + 18 + (netMod - 18) * 0.58;
+  }
+
   const finalScore = clamp(Math.round(score), 18, 102);
   const crowdHeat = clamp(
     Math.round(
@@ -469,8 +558,10 @@ export function calculateMatchScore(
         matchMeta.heatBonus * 1.4 +
         heatBonus +
         blowoffHeatBoost +
-        stalenessHeatDelta +
-        (isPpv ? 8 : 0)
+        contenderHeatBoost +
+        stalenessHeatDelta -
+        feudStaleHeatPenalty +
+        (isPpv ? 8 + Math.round((options?.pleHypeBonus ?? 0) * 0.25) : 0)
     ),
     22,
     100
@@ -519,7 +610,7 @@ export function calculatePromoScore(
   const avgEnt = entScores.reduce((a, b) => a + b, 0) / entScores.length;
   const maxCharisma = Math.max(...participants.map((w) => w.attributes.charisma));
 
-  const baseScore = (avgEnt * 0.72 + maxCharisma * 0.22) * 0.68;
+  const baseScore = (avgEnt * 0.72 + maxCharisma * 0.22) * 0.635;
   breakdown.push({ label: 'Mic & Charisma Base', delta: Math.round(baseScore * 10) / 10, tone: 'neutral' });
   let score = baseScore + promoMeta.ratingDelta * 0.65;
   addFactor(promoMeta.label, promoMeta.ratingDelta * 0.65);
@@ -544,10 +635,18 @@ export function calculatePromoScore(
   }
 
   if (storyline && storyline.active) {
-    const d = storyline.heat * 0.1 + promoMeta.storylineHeatBonus * 0.35;
+    const d = storyline.heat * 0.095 + promoMeta.storylineHeatBonus * 0.32;
     score += d;
     addFactor('Storyline Tie-In', d);
     notes.push(`Advances ${storyline.title}`);
+
+    const stStatus = getStorylineStatus(storyline, 1);
+    if (stStatus.stalenessPenalty > 0) {
+      const pPen = Math.round(stStatus.stalenessPenalty * 0.7 * 10) / 10;
+      score -= pPen;
+      addFactor('Stale Feud Backlash', -pPen);
+      notes.push(`Audience restless with dragged-out promo cycle (-${pPen.toFixed(1)})`);
+    }
   }
 
   // Manager / faction promo synergy
@@ -888,6 +987,13 @@ export function calculateShowMetrics(
   tvRatingDelta: number;
   attendance: number;
   peakCrowdHeat: number;
+  pleStakesBonus?: {
+    gateBonus: number;
+    buyrateBonus: number;
+    blowoffCount: number;
+    titleMatchCount: number;
+    productionBoostUsed: boolean;
+  };
   financials: ShowFinancials;
 } {
   if (segmentResults.length === 0) {
@@ -929,19 +1035,58 @@ export function calculateShowMetrics(
   const overallRating = Math.round((weightedSum / weightTotal) * 4) / 4;
   const peakCrowdHeat = Math.max(...segmentResults.map((s) => s.crowdHeatEnd));
 
-  // TV Rating movement calibrated to tougher star scale
-  const expectedRating = show.tier === 'ppv' ? 3.55 : 3.05 + (state.prestige - 65) * 0.011;
-  const rawDelta = (overallRating - expectedRating) * 0.14 + (peakCrowdHeat - 70) * 0.002;
-  const tvRatingDelta = Math.round(clamp(rawDelta, -0.35, 0.35) * 100) / 100;
+  // TV Rating movement calibrated to tougher star scale + rival aggression + counter-programming
+  const rivalAgg = clamp(state.settings?.rivalAggression ?? 1.0, 0.6, 1.5);
+  const expectedRating =
+    show.tier === 'ppv'
+      ? 3.78 +
+        Math.max(0, state.prestige - 75) * 0.012 +
+        Math.max(0, state.tvRating - 3.0) * 0.14 +
+        (rivalAgg - 1.0) * 0.34
+      : 3.22 +
+        Math.max(0, state.prestige - 65) * 0.015 +
+        Math.max(0, state.tvRating - 2.6) * 0.22 +
+        (rivalAgg - 1.0) * 0.34;
+
+  let counterTvDelta = 0;
+  let counterAttendancePenalty = 0;
+  const activeCounter = (state.rivals ?? []).find(
+    (r) => r.counterProgram && r.counterProgram.targetWeek === show.week
+  );
+  if (activeCounter?.counterProgram) {
+    if (overallRating < activeCounter.counterProgram.strength) {
+      counterTvDelta -= activeCounter.counterProgram.tvPressure;
+      counterAttendancePenalty = 0.08;
+    } else if (overallRating >= activeCounter.counterProgram.strength + 0.15) {
+      counterTvDelta += 0.06;
+    }
+  }
+
+  const topRival = [...(state.rivals ?? [])].sort((a, b) => b.lastShowRating - a.lastShowRating)[0];
+  let h2hPressure = 0;
+  if (topRival && overallRating < topRival.lastShowRating - 0.25 && rivalAgg >= 1.0) {
+    h2hPressure = -0.04 * rivalAgg;
+  }
+
+  const rawDelta =
+    (overallRating - expectedRating) * 0.145 +
+    (peakCrowdHeat - 74) * 0.0018 +
+    counterTvDelta +
+    h2hPressure;
+  const tvRatingDelta = Math.round(clamp(rawDelta, -0.38, 0.32) * 100) / 100;
   const tvRating = Math.round(clamp(state.tvRating + tvRatingDelta, 0.2, 6.5) * 100) / 100;
 
   // Attendance
-  const drawFactor = clamp(0.6 + (state.prestige / 100) * 0.34 + (peakCrowdHeat - 60) * 0.003, 0.45, 1.0);
+  const drawFactor = clamp(
+    0.58 + (state.prestige / 100) * 0.34 + (peakCrowdHeat - 64) * 0.003 - counterAttendancePenalty,
+    0.42,
+    1.0
+  );
   const attendance = Math.round((show.capacity * drawFactor) / 25) * 25;
 
   const difficulty = clamp(state.settings?.budgetDifficulty ?? 1.0, 0.6, 1.5);
-  const revScale = 1.2 - 0.2 * difficulty;
-  const costScale = 0.8 + 0.2 * difficulty;
+  const revScale = 1.24 - 0.24 * difficulty;
+  const costScale = 0.72 + 0.28 * difficulty;
 
   const featuredIds = new Set(segmentResults.flatMap((s) => s.participantIds));
   const merchRoster = state.roster.filter((w) => featuredIds.has(w.id));
@@ -960,17 +1105,48 @@ export function calculateShowMetrics(
       : 1.0;
 
   const ticketMult = show.tier === 'ppv' ? 1.45 : 1.0;
-  const gateRevenue = Math.round(attendance * state.promotion.avgTicketPrice * ticketMult * revScale);
+  let pleGateBonus = 0;
+  let pleBuyrateBonus = 0;
+  let pleBlowoffCount = 0;
+  let pleTitleMatchCount = 0;
+  const productionBoostUsed = show.tier === 'ppv' && Boolean(state.pleProductionBoost);
+
+  if (show.tier === 'ppv') {
+    pleTitleMatchCount = segmentResults.filter((s) => s.type === 'match' && Boolean(s.championshipId)).length;
+    pleBlowoffCount = segmentResults.filter((s) => {
+      if (s.type !== 'match' || !s.storylineId) return false;
+      const st = state.storylines.find((item) => item.id === s.storylineId && item.active);
+      if (!st) return false;
+      return (
+        Boolean(s.isBlowoff || (st.heat >= 75 && st.segmentsRun >= 2)) &&
+        hasDirectFeudFaceoff(s.participantIds, st)
+      );
+    }).length;
+    const hypePct = clamp(state.pleHypeBonus ?? 0, 0, 24) / 100;
+    const stakesPct =
+      Math.min(3, pleTitleMatchCount) * 0.06 +
+      Math.min(2, pleBlowoffCount) * 0.07 +
+      hypePct +
+      (productionBoostUsed ? 0.14 : 0);
+    const baseGate = attendance * state.promotion.avgTicketPrice * ticketMult * revScale;
+    pleGateBonus = Math.round(baseGate * stakesPct);
+    const activePpvBase = state.tvDeal ? state.tvDeal.ppvBonus : state.promotion.broadcastFeePerPpv;
+    pleBuyrateBonus = Math.round(activePpvBase * stakesPct * 0.85 * revScale);
+  }
+
+  const gateRevenue =
+    Math.round(attendance * state.promotion.avgTicketPrice * ticketMult * revScale) + pleGateBonus;
   const merchRevenue = Math.round(
     attendance * (show.tier === 'ppv' ? 18 : 11) * (0.85 + overallRating / 10) * rosterMerchMult * revScale
   );
   const activeTvPayout = state.tvDeal ? state.tvDeal.weeklyPayout : state.promotion.broadcastFeePerTv;
   const activePpvPayout = state.tvDeal ? state.tvDeal.ppvBonus : state.promotion.broadcastFeePerPpv;
-  const broadcastRevenue = Math.round(
-    (show.tier === 'ppv' ? activePpvPayout : activeTvPayout) *
-      (0.88 + (tvRating / Math.max(0.5, state.promotion.startingTvRating)) * 0.18) *
-      revScale
-  );
+  const broadcastRevenue =
+    Math.round(
+      (show.tier === 'ppv' ? activePpvPayout : activeTvPayout) *
+        (0.88 + (tvRating / Math.max(0.5, state.promotion.startingTvRating)) * 0.18) *
+        revScale
+    ) + pleBuyrateBonus;
   const payrollCost = state.roster.reduce((sum, w) => sum + w.contract.weeklyWage, 0);
   const productionCost = Math.round(
     (show.tier === 'ppv' ? state.promotion.productionCostPpv : state.promotion.productionCostTv) * costScale
@@ -986,6 +1162,16 @@ export function calculateShowMetrics(
     tvRatingDelta,
     attendance,
     peakCrowdHeat,
+    pleStakesBonus:
+      show.tier === 'ppv'
+        ? {
+            gateBonus: pleGateBonus,
+            buyrateBonus: pleBuyrateBonus,
+            blowoffCount: pleBlowoffCount,
+            titleMatchCount: pleTitleMatchCount,
+            productionBoostUsed,
+          }
+        : undefined,
     financials: {
       gateRevenue,
       merchRevenue,

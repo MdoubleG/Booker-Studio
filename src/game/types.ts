@@ -142,6 +142,22 @@ export interface Wrestler {
   gender?: 'male' | 'female';
   crowdReaction?: number; // -100 (nuclear heel heat) to +100 (red-hot babyface cheers)
   lastTurnWeek?: number;
+  matchLog?: WrestlerMatchLogEntry[];
+  bestMatchRating?: number;
+  consecutiveMatchWeeks?: number;
+}
+
+export interface WrestlerMatchLogEntry {
+  week: number;
+  showName: string;
+  tier: ShowTier;
+  opponentNames: string;
+  matchType: MatchType;
+  rating: number;
+  outcome: 'win' | 'loss' | 'draw';
+  titleName?: string;
+  isMainEvent?: boolean;
+  isBlowoff?: boolean;
 }
 
 export interface TitleReign {
@@ -163,6 +179,11 @@ export interface Championship {
   beltImageUrl?: string;
 }
 
+export type StorylineTwistType =
+  | 'stipulation_escalation'
+  | 'third_rival'
+  | 'personal_stakes';
+
 export interface Storyline {
   id: string;
   title: string;
@@ -175,6 +196,13 @@ export interface Storyline {
   active: boolean;
   segmentsRun: number;
   archetype?: StorylineArchetype;
+  weeksAtPeak?: number;
+  staleness?: number; // 0-100; >=40 triggers staleness backlash
+  twistUsed?: boolean;
+  twistLabel?: string;
+  dominance?: Record<string, number>;
+  blowoffCompletedWeek?: number;
+  allowExtendedRun?: boolean;
 }
 
 export interface BookedSegment {
@@ -194,6 +222,9 @@ export interface BookedSegment {
   isMainEvent: boolean;
   turnWrestlerIds?: string[];
   isCashIn?: boolean;
+  isContenderMatch?: boolean;
+  contenderChampionshipId?: string | null;
+  isBlowoff?: boolean;
 }
 
 export interface TacticalCallOption {
@@ -242,6 +273,9 @@ export interface SegmentResult {
   turnWrestlerIds?: string[];
   isCashIn?: boolean;
   isMainEvent?: boolean;
+  isContenderMatch?: boolean;
+  contenderChampionshipId?: string | null;
+  isBlowoff?: boolean;
 }
 
 export type ShowTier = 'tv' | 'ppv';
@@ -290,6 +324,14 @@ export interface ShowResult {
   matchOfTheNight: string;
   newsBullets: string[];
   pressReactions?: PressReaction[];
+  mvpWrestler?: { wrestlerId: string; name: string; rating: number };
+  pleStakesBonus?: {
+    gateBonus: number;
+    buyrateBonus: number;
+    blowoffCount: number;
+    titleMatchCount: number;
+    productionBoostUsed: boolean;
+  };
 }
 
 export interface InboxDecisionOption {
@@ -344,6 +386,42 @@ export interface PromotionConfig {
   styleIdentity: string;
 }
 
+export interface RivalStar {
+  name: string;
+  alignment: Alignment;
+  role: 'Main Event' | 'Upper Midcard' | 'Women’s Ace';
+  popularity: number;
+  momentum: number;
+  style: WrestlingStyle;
+}
+
+export interface RivalTitle {
+  id: string;
+  name: string;
+  division: 'world' | 'secondary' | 'women';
+  holder: string;
+  prestige: number;
+  defenses: number;
+  wonWeek: number;
+}
+
+export interface RivalMegaFeud {
+  id: string;
+  title: string;
+  stars: [string, string];
+  heat: number;
+  blowoffWeek: number;
+  active: boolean;
+}
+
+export interface RivalCounterProgram {
+  targetWeek: number;
+  eventName: string;
+  headlineMatch: string;
+  strength: number; // star rating target (e.g. 4.05 - 4.55)
+  tvPressure: number; // potential TV rating drag if player loses the night
+}
+
 export interface RivalPromotion {
   id: string;
   name: string;
@@ -363,6 +441,13 @@ export interface RivalPromotion {
   tvRatingHistory: { week: number; rating: number }[];
   recentHeadline: string;
   momentumTrend: 'rising' | 'steady' | 'cooling';
+  roster?: RivalStar[];
+  titles?: RivalTitle[];
+  megaFeuds?: RivalMegaFeud[];
+  counterProgram?: RivalCounterProgram | null;
+  weeklyWinsVsPlayer?: number;
+  weeklyLossesVsPlayer?: number;
+  recentShowRatings?: number[];
 }
 
 export interface IndustryHeadline {
@@ -547,6 +632,28 @@ export interface MoneyInTheBankCase {
   expiresWeek: number;
 }
 
+export interface ContenderShot {
+  id: string;
+  wrestlerId: string;
+  championshipId: string;
+  earnedWeek: number;
+  sourceLabel: string;
+  expiresWeek?: number;
+}
+
+export type GmActionId = 'recovery_day' | 'ple_media_blitz' | 'ple_pyro_upgrade';
+
+export interface RoadToPleSummary {
+  nextPle: ShowCalendarEntry | null;
+  weeksUntil: number;
+  readinessScore: number;
+  hotFeudsReady: number;
+  activeContenderShots: number;
+  productionBoostActive: boolean;
+  hypeBonusPct: number;
+  projectedGateBonusPct: number;
+}
+
 export interface GameState {
   saveVersion: number;
   promotionId: PromotionId;
@@ -579,6 +686,10 @@ export interface GameState {
   tvDeal?: TvNetworkDeal;
   sponsorDeal?: ArenaSponsorDeal;
   briefcases?: MoneyInTheBankCase[];
+  contenderShots?: ContenderShot[];
+  gmActionsUsedWeek?: number;
+  pleProductionBoost?: boolean;
+  pleHypeBonus?: number;
   lastSavedAt: string;
 }
 
@@ -586,6 +697,7 @@ export type NavView =
   | 'office'
   | 'book'
   | 'roster'
+  | 'wrestler_profile'
   | 'storylines'
   | 'championships'
   | 'competition'

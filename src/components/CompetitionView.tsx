@@ -1,8 +1,19 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Globe, Minus, TrendingUp } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Award,
+  Flame,
+  Globe,
+  Minus,
+  Swords,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import { getBrandTheme } from '../game/brandThemes';
-import { createInitialIndustryNews, createInitialRivals } from '../game/seed';
 import { formatFans } from '../game/format';
+import { createInitialIndustryNews, createInitialRivals } from '../game/seed';
 import { GameState } from '../game/types';
 
 type SortMetric = 'tvRating' | 'fanBase' | 'prestige' | 'avgShowRating';
@@ -27,6 +38,9 @@ interface StandingRow {
   momentumTrend: 'rising' | 'steady' | 'cooling';
   recentHeadline: string;
   color: string;
+  h2hWins: number;
+  h2hLosses: number;
+  counterActiveThisWeek: boolean;
   history: { week: number; rating: number }[];
 }
 
@@ -45,6 +59,13 @@ export function CompetitionView({ state }: CompetitionViewProps) {
     [state.rivals, state.promotionId]
   );
 
+  const [selectedRivalId, setSelectedRivalId] = useState<string>(() => rivals[0]?.id ?? '');
+
+  const activeRival = useMemo(
+    () => rivals.find((r) => r.id === selectedRivalId) ?? rivals[0] ?? null,
+    [rivals, selectedRivalId]
+  );
+
   const news = useMemo(
     () =>
       state.industryNews && state.industryNews.length > 0
@@ -53,8 +74,18 @@ export function CompetitionView({ state }: CompetitionViewProps) {
     [state.industryNews, state.promotionId]
   );
 
+  const activeThreats = useMemo(
+    () =>
+      rivals
+        .filter((r) => r.counterProgram && r.counterProgram.targetWeek >= state.week)
+        .map((r) => ({ rival: r, program: r.counterProgram! })),
+    [rivals, state.week]
+  );
+
   const playerAvgShow = useMemo(() => {
-    if (state.showHistory.length === 0) return state.promotion.startingPrestige >= 85 ? 4.0 : state.promotion.startingPrestige >= 70 ? 3.8 : 3.4;
+    if (state.showHistory.length === 0) {
+      return state.promotion.startingPrestige >= 85 ? 4.0 : state.promotion.startingPrestige >= 70 ? 3.8 : 3.4;
+    }
     const sum = state.showHistory.reduce((acc, s) => acc + s.overallRating, 0);
     return Math.round((sum / state.showHistory.length) * 100) / 100;
   }, [state.showHistory, state.promotion.startingPrestige]);
@@ -71,6 +102,9 @@ export function CompetitionView({ state }: CompetitionViewProps) {
     const sorted = [...state.roster].sort((a, b) => b.popularity - a.popularity);
     return sorted[0]?.name ?? '—';
   }, [state.roster]);
+
+  const totalPlayerH2hWins = rivals.reduce((sum, r) => sum + (r.weeklyLossesVsPlayer ?? 0), 0);
+  const totalPlayerH2hLosses = rivals.reduce((sum, r) => sum + (r.weeklyWinsVsPlayer ?? 0), 0);
 
   const rows: StandingRow[] = useMemo(() => {
     const lastDelta = state.lastShowResult?.tvRatingDelta ?? 0;
@@ -96,6 +130,9 @@ export function CompetitionView({ state }: CompetitionViewProps) {
         ? `${state.lastShowResult.showName} delivered ${state.lastShowResult.overallRating.toFixed(2)}★ before ${state.lastShowResult.attendance.toLocaleString()} fans.`
         : `Preparing for Week ${state.week} broadcast of ${state.promotion.tvShowName}.`,
       color: brandTheme.colors.sparkColor,
+      h2hWins: totalPlayerH2hWins,
+      h2hLosses: totalPlayerH2hLosses,
+      counterActiveThisWeek: false,
       history: state.tvRatingHistory.map((p) => ({ week: p.week, rating: p.rating })),
     };
 
@@ -119,11 +156,23 @@ export function CompetitionView({ state }: CompetitionViewProps) {
       momentumTrend: r.momentumTrend,
       recentHeadline: r.recentHeadline,
       color: RIVAL_LINE_COLORS[idx % RIVAL_LINE_COLORS.length],
+      h2hWins: r.weeklyWinsVsPlayer ?? 0,
+      h2hLosses: r.weeklyLossesVsPlayer ?? 0,
+      counterActiveThisWeek: r.counterProgram?.targetWeek === state.week,
       history: r.tvRatingHistory,
     }));
 
     return [playerRow, ...rivalRows];
-  }, [state, rivals, playerAvgShow, playerWorldChamp, playerTopStar, brandTheme.colors.sparkColor]);
+  }, [
+    state,
+    rivals,
+    playerAvgShow,
+    playerWorldChamp,
+    playerTopStar,
+    brandTheme.colors.sparkColor,
+    totalPlayerH2hWins,
+    totalPlayerH2hLosses,
+  ]);
 
   const sortedRows = useMemo(
     () => [...rows].sort((a, b) => b[sortMetric] - a[sortMetric]),
@@ -173,6 +222,9 @@ export function CompetitionView({ state }: CompetitionViewProps) {
     { id: 'avgShowRating', label: 'Show Quality' },
   ];
 
+  const activeRivalIdx = rivals.findIndex((r) => r.id === activeRival?.id);
+  const activeRivalColor = RIVAL_LINE_COLORS[Math.max(0, activeRivalIdx) % RIVAL_LINE_COLORS.length];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -181,14 +233,67 @@ export function CompetitionView({ state }: CompetitionViewProps) {
             Industry Competition
           </h1>
           <p className="text-sm text-brand-muted mt-1">
-            Compare {state.promotion.name} against major global promotions every week.
+            Track rival rosters, live championship reigns, mega-feuds, and counter-programming wars.
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 text-xs text-brand-muted">
-          <Globe className="h-4 w-4 text-brand-accent-text" />
-          <span className="tabular-nums">{rows.length} Tracked Promotions</span>
+        <div className="inline-flex items-center gap-3 text-xs text-brand-muted tabular-nums">
+          <span className="inline-flex items-center gap-1.5">
+            <Globe className="h-4 w-4 text-brand-accent-text" />
+            {rows.length} Tracked Promotions
+          </span>
+          <span className="text-brand-dim">·</span>
+          <span>
+            Ratings War H2H:{' '}
+            <strong className="font-mono-num text-brand-ink">
+              {totalPlayerH2hWins}W–{totalPlayerH2hLosses}L
+            </strong>
+          </span>
         </div>
       </div>
+
+      {/* Counter-Programming Threat Banner */}
+      {activeThreats.length > 0 && (
+        <section className="rounded-lg border border-[#6E2D36] bg-[#1F1013] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#F08A94]">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Rival Counter-Programming Alert
+            </div>
+            <span className="text-[11px] font-mono-num text-brand-muted">
+              Aggression {((state.settings?.rivalAggression ?? 1)).toFixed(2)}×
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {activeThreats.map(({ rival, program }) => {
+              const isTonight = program.targetWeek === state.week;
+              return (
+                <div
+                  key={`${rival.id}-${program.targetWeek}`}
+                  className="rounded-md border border-[#52242B] bg-brand-sidebar/90 p-3 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-brand-ink">
+                      {rival.shortName}: {program.eventName}
+                    </span>
+                    <span
+                      className={`font-mono-num text-[11px] font-semibold ${
+                        isTonight ? 'text-[#F08A94]' : 'text-brand-accent-text'
+                      }`}
+                    >
+                      {isTonight ? 'AIRING THIS WEEK' : `Week ${program.targetWeek}`}
+                    </span>
+                  </div>
+                  <p className="text-xs text-brand-body">{program.headlineMatch}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-brand-muted font-mono-num">
+                    <span>Projected Rating: {program.strength.toFixed(2)}★</span>
+                    <span>TV Share Pressure: -{program.tvPressure.toFixed(2)} if outbooked</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Rank Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-brand-line border border-brand-line rounded-lg overflow-hidden">
@@ -241,7 +346,12 @@ export function CompetitionView({ state }: CompetitionViewProps) {
       {/* Standings Table */}
       <section className="bg-brand-surface border border-brand-line rounded-lg overflow-hidden">
         <div className="px-5 py-3.5 border-b border-brand-line flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-brand-ink">Global Promotion Standings</h2>
+          <div>
+            <h2 className="text-sm font-semibold text-brand-ink">Global Promotion Standings</h2>
+            <p className="text-[11px] text-brand-dim mt-0.5">
+              Click any rival promotion to inspect their full roster, championships, and active mega-feuds below.
+            </p>
+          </div>
           <div className="flex items-center gap-1 bg-brand-canvas p-0.5 rounded-md border border-brand-line">
             {sortTabs.map((tab) => (
               <button
@@ -271,259 +381,443 @@ export function CompetitionView({ state }: CompetitionViewProps) {
                 <th className="py-2.5 px-3 font-medium text-right hidden sm:table-cell">Fans</th>
                 <th className="py-2.5 px-3 font-medium text-right">Prestige</th>
                 <th className="py-2.5 px-3 font-medium text-right">Avg Show</th>
+                <th className="py-2.5 px-3 font-medium text-right hidden lg:table-cell">H2H vs You</th>
                 <th className="py-2.5 pl-3 pr-5 font-medium hidden md:table-cell">World Champion</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-brand-line-subtle">
-              {sortedRows.map((row, idx) => (
-                <tr
-                  key={row.id}
-                  className={row.isPlayer ? 'bg-brand-elevated/70' : 'hover:bg-brand-raised/45 transition-colors'}
-                >
-                  <td className="py-3 pl-5 pr-2 font-mono-num text-xs text-brand-dim">
-                    {idx + 1}
-                  </td>
-                  <td className="py-3 px-3">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: row.color }}
-                      />
-                      <div className="min-w-0">
-                        <div className={`text-sm font-medium truncate ${row.isPlayer ? 'text-brand-accent-text' : 'text-brand-body'}`}>
-                          {row.name}
-                          {row.isPlayer && (
-                            <span className="ml-2 text-[11px] font-normal text-brand-muted">· You</span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-brand-dim truncate">
-                          {row.tvShowName} · {row.styleIdentity}
+              {sortedRows.map((row, idx) => {
+                const isSelectedRival = !row.isPlayer && row.id === activeRival?.id;
+                return (
+                  <tr
+                    key={row.id}
+                    onClick={() => {
+                      if (!row.isPlayer) setSelectedRivalId(row.id);
+                    }}
+                    className={
+                      row.isPlayer
+                        ? 'bg-brand-elevated/70'
+                        : isSelectedRival
+                        ? 'bg-brand-raised/75 cursor-pointer'
+                        : 'hover:bg-brand-raised/45 transition-colors cursor-pointer'
+                    }
+                  >
+                    <td className="py-3 pl-5 pr-2 font-mono-num text-xs text-brand-dim">
+                      {idx + 1}
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: row.color }}
+                        />
+                        <div className="min-w-0">
+                          <div className={`text-sm font-medium truncate ${row.isPlayer ? 'text-brand-accent-text' : 'text-brand-body'}`}>
+                            {row.name}
+                            {row.isPlayer && (
+                              <span className="ml-2 text-[11px] font-normal text-brand-muted">· You</span>
+                            )}
+                            {row.counterActiveThisWeek && (
+                              <span className="ml-2 text-[11px] font-semibold text-[#F08A94]">
+                                · Counter-Programming
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-brand-dim truncate">
+                            {row.tvShowName} · {row.styleIdentity}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono-num text-sm font-semibold text-brand-ink">
-                    {row.tvRating.toFixed(2)}
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono-num text-xs">
-                    <span
-                      className={`inline-flex items-center gap-0.5 ${
-                        row.tvRatingDelta > 0
-                          ? 'text-[#36C58D]'
-                          : row.tvRatingDelta < 0
-                          ? 'text-[#E06C78]'
-                          : 'text-brand-muted'
-                      }`}
-                    >
-                      {row.tvRatingDelta > 0 ? (
-                        <ArrowUp className="h-3 w-3" />
-                      ) : row.tvRatingDelta < 0 ? (
-                        <ArrowDown className="h-3 w-3" />
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono-num text-sm font-semibold text-brand-ink">
+                      {row.tvRating.toFixed(2)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono-num text-xs">
+                      <span
+                        className={`inline-flex items-center gap-0.5 ${
+                          row.tvRatingDelta > 0
+                            ? 'text-[#36C58D]'
+                            : row.tvRatingDelta < 0
+                            ? 'text-[#E06C78]'
+                            : 'text-brand-muted'
+                        }`}
+                      >
+                        {row.tvRatingDelta > 0 ? (
+                          <ArrowUp className="h-3 w-3" />
+                        ) : row.tvRatingDelta < 0 ? (
+                          <ArrowDown className="h-3 w-3" />
+                        ) : (
+                          <Minus className="h-3 w-3" />
+                        )}
+                        {row.tvRatingDelta > 0 ? '+' : ''}
+                        {row.tvRatingDelta.toFixed(2)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono-num text-xs text-brand-body hidden sm:table-cell">
+                      {formatFans(row.fanBase)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono-num text-xs text-brand-body">
+                      {row.prestige}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono-num text-xs text-brand-accent-text">
+                      {row.avgShowRating.toFixed(2)}★
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono-num text-xs hidden lg:table-cell whitespace-nowrap">
+                      {row.isPlayer ? (
+                        <span className="text-brand-muted">
+                          {row.h2hWins}W–{row.h2hLosses}L
+                        </span>
                       ) : (
-                        <Minus className="h-3 w-3" />
+                        <span
+                          className={
+                            row.h2hWins > row.h2hLosses
+                              ? 'text-[#E06C78]'
+                              : row.h2hLosses > row.h2hWins
+                              ? 'text-[#36C58D]'
+                              : 'text-brand-muted'
+                          }
+                        >
+                          {row.h2hWins}–{row.h2hLosses}
+                        </span>
                       )}
-                      {row.tvRatingDelta > 0 ? '+' : ''}
-                      {row.tvRatingDelta.toFixed(2)}
-                    </span>
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono-num text-xs text-brand-body hidden sm:table-cell">
-                    {formatFans(row.fanBase)}
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono-num text-xs text-brand-body">
-                    {row.prestige}
-                  </td>
-                  <td className="py-3 px-3 text-right font-mono-num text-xs text-brand-accent-text">
-                    {row.avgShowRating.toFixed(2)}★
-                  </td>
-                  <td className="py-3 pl-3 pr-5 text-xs text-brand-muted hidden md:table-cell truncate max-w-[160px]">
-                    {row.worldChampion}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="py-3 pl-3 pr-5 text-xs text-brand-muted hidden md:table-cell truncate max-w-[160px]">
+                      {row.worldChampion}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </section>
 
-      {/* Multi-Line TV Rating Race */}
-      <section className="bg-brand-surface border border-brand-line rounded-lg p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-brand-accent-text" />
-            <h2 className="text-sm font-semibold text-brand-ink">TV Ratings Head-to-Head</h2>
-          </div>
-          <div className="flex flex-wrap items-center gap-4">
-            {rows.map((row) => (
-              <div key={row.id} className="flex items-center gap-1.5 text-xs text-brand-muted">
-                <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: row.color }} />
-                <span className={row.isPlayer ? 'text-brand-ink font-medium' : ''}>
-                  {row.shortName}
-                </span>
-                <span className="font-mono-num text-brand-dim">{row.tvRating.toFixed(2)}</span>
+      {/* Rival Intelligence Dossier */}
+      {activeRival && (
+        <section className="bg-brand-surface border border-brand-line rounded-lg overflow-hidden">
+          <div className="px-5 py-4 border-b border-brand-line flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: activeRivalColor }}
+              />
+              <div className="min-w-0">
+                <h2 className="font-display text-2xl font-bold tracking-wide text-brand-ink leading-none">
+                  Rival Intelligence · {activeRival.name}
+                </h2>
+                <p className="text-xs text-brand-muted mt-1 truncate">
+                  {activeRival.tvShowName} · {activeRival.homeCity} · Last Broadcast{' '}
+                  <span className="font-mono-num text-brand-accent-text">
+                    {activeRival.lastShowRating.toFixed(2)}★
+                  </span>{' '}
+                  ({activeRival.lastAttendance.toLocaleString()} fans) · H2H vs You:{' '}
+                  <span className="font-mono-num text-brand-ink">
+                    {activeRival.weeklyWinsVsPlayer ?? 0}W–{activeRival.weeklyLossesVsPlayer ?? 0}L
+                  </span>
+                </p>
               </div>
-            ))}
-          </div>
-        </div>
+            </div>
 
-        <div className="w-full overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${chartW} ${chartH}`}
-            className="w-full h-52 min-w-[460px]"
-            role="img"
-            aria-label="Weekly TV rating comparison chart across competing promotions"
-          >
-            {yTicks.map((tick) => {
-              const y = getY(tick);
-              return (
-                <g key={tick}>
-                  <line
-                    x1={padL}
-                    x2={chartW - padR}
-                    y1={y}
-                    y2={y}
-                    stroke="var(--brand-line)"
-                    strokeDasharray="3 4"
-                  />
+            {/* Rival Selector Tabs */}
+            <div className="inline-flex items-center p-0.5 rounded-md bg-brand-canvas border border-brand-line">
+              {rivals.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setSelectedRivalId(r.id)}
+                  className={`px-3 py-1.5 text-xs rounded transition-colors cursor-pointer whitespace-nowrap ${
+                    r.id === activeRival.id
+                      ? 'bg-brand-elevated text-brand-ink font-semibold'
+                      : 'text-brand-muted hover:text-brand-body'
+                  }`}
+                >
+                  {r.shortName}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Column: Live Championships + Active Mega-Feuds */}
+            <div className="lg:col-span-5 space-y-5">
+              {/* Live Championships */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-brand-muted">
+                  <Award className="h-3.5 w-3.5 text-brand-accent-text" />
+                  Live Championship Picture
+                </div>
+                <div className="divide-y divide-brand-line-subtle rounded-md border border-brand-line-subtle bg-brand-sidebar">
+                  {(activeRival.titles ?? []).length === 0 ? (
+                    <div className="p-3 text-xs text-brand-dim">No tracked titles.</div>
+                  ) : (
+                    (activeRival.titles ?? []).map((title) => (
+                      <div key={title.id} className="p-3 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[11px] uppercase tracking-wider text-brand-dim">
+                            {title.name}
+                          </div>
+                          <div className="text-sm font-semibold text-brand-ink truncate mt-0.5">
+                            {title.holder}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono-num shrink-0">
+                          <div className="text-xs text-brand-accent-text">
+                            Prestige {title.prestige}
+                          </div>
+                          <div className="text-[11px] text-brand-dim">
+                            {title.defenses} def · {title.wonWeek <= 0 ? 'Pre-Season' : `Wk ${title.wonWeek}`}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Active Mega-Feuds */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-brand-muted">
+                  <Flame className="h-3.5 w-3.5 text-[#E06C78]" />
+                  Active Mega-Feuds
+                </div>
+                <div className="space-y-2.5">
+                  {(activeRival.megaFeuds ?? []).filter((f) => f.active).length === 0 ? (
+                    <div className="p-3 rounded-md border border-brand-line-subtle bg-brand-sidebar text-xs text-brand-dim">
+                      No major rivalries reported yet.
+                    </div>
+                  ) : (
+                    (activeRival.megaFeuds ?? [])
+                      .filter((f) => f.active)
+                      .map((feud) => (
+                        <div
+                          key={feud.id}
+                          className="rounded-md border border-brand-line-subtle bg-brand-sidebar p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-brand-ink truncate">
+                                {feud.title}
+                              </div>
+                              <div className="text-[11px] text-brand-muted flex items-center gap-1.5 mt-0.5">
+                                <Swords className="h-3 w-3 text-brand-dim shrink-0" />
+                                <span className="truncate">
+                                  {feud.stars[0]} vs. {feud.stars[1]}
+                                </span>
+                              </div>
+                            </div>
+                            <span className="font-mono-num text-xs font-semibold text-brand-accent-text shrink-0">
+                              Heat {feud.heat}
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-brand-track overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                feud.heat >= 85 ? 'bg-[#E06C78]' : 'bg-brand-accent'
+                              }`}
+                              style={{ width: `${Math.min(100, feud.heat)}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] font-mono-num text-brand-dim">
+                            <span>Blowoff target: Wk {feud.blowoffWeek}</span>
+                            <span>{feud.blowoffWeek <= state.week + 1 ? 'Imminent climax' : 'Building'}</span>
+                          </div>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Tracked Top 8 Roster */}
+            <div className="lg:col-span-7 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-brand-muted">
+                  <Users className="h-3.5 w-3.5 text-brand-accent-text" />
+                  Tracked Top Roster ({(activeRival.roster ?? []).length})
+                </div>
+                <span className="text-[11px] text-brand-dim">
+                  Latest Wire: {activeRival.recentHeadline}
+                </span>
+              </div>
+
+              <div className="rounded-md border border-brand-line-subtle bg-brand-sidebar overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[420px]">
+                  <thead>
+                    <tr className="border-b border-brand-line-subtle text-[10px] uppercase tracking-wider text-brand-dim">
+                      <th className="py-2 px-3">Superstar</th>
+                      <th className="py-2 px-3">Role</th>
+                      <th className="py-2 px-3">Style</th>
+                      <th className="py-2 px-3 text-right">POP</th>
+                      <th className="py-2 px-3 text-right">MOM</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-brand-line-subtle text-xs">
+                    {(activeRival.roster ?? []).map((star) => {
+                      const heldTitle = (activeRival.titles ?? []).find(
+                        (t) => t.holder === star.name
+                      );
+                      return (
+                        <tr key={star.name} className="hover:bg-brand-raised/40">
+                          <td className="py-2.5 px-3">
+                            <div className="font-medium text-brand-ink">
+                              {star.name}
+                              {heldTitle && (
+                                <span className="ml-1.5 text-[10px] font-semibold text-brand-accent-text">
+                                  (C)
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-brand-dim">
+                              <span className={star.alignment === 'face' ? 'text-[#22A06B]' : 'text-[#C84654]'}>
+                                {star.alignment === 'face' ? 'Face' : 'Heel'}
+                              </span>
+                              {heldTitle ? ` · ${heldTitle.name}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-brand-muted whitespace-nowrap">
+                            {star.role}
+                          </td>
+                          <td className="py-2.5 px-3 text-brand-dim whitespace-nowrap">
+                            {star.style}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num font-semibold text-brand-ink">
+                            {star.popularity}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right font-mono-num ${
+                              star.momentum >= 80
+                                ? 'text-[#36C58D]'
+                                : star.momentum <= 58
+                                ? 'text-[#E06C78]'
+                                : 'text-brand-body'
+                            }`}
+                          >
+                            {star.momentum}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Multi-Line TV Rating Race & Industry News Wire */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <section className="xl:col-span-2 bg-brand-surface border border-brand-line rounded-lg p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-brand-accent-text" />
+              <h2 className="text-sm font-semibold text-brand-ink">TV Ratings Head-to-Head</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              {rows.map((row) => (
+                <div key={row.id} className="flex items-center gap-1.5 text-xs text-brand-muted">
+                  <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: row.color }} />
+                  <span className={row.isPlayer ? 'text-brand-ink font-medium' : ''}>
+                    {row.shortName}
+                  </span>
+                  <span className="font-mono-num text-brand-dim">{row.tvRating.toFixed(2)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="w-full overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${chartW} ${chartH}`}
+              className="w-full h-56 min-w-[460px]"
+              role="img"
+              aria-label="Weekly TV rating comparison chart across competing promotions"
+            >
+              {yTicks.map((tick) => {
+                const y = getY(tick);
+                return (
+                  <g key={tick}>
+                    <line
+                      x1={padL}
+                      x2={chartW - padR}
+                      y1={y}
+                      y2={y}
+                      stroke="var(--brand-line)"
+                      strokeDasharray="3 4"
+                    />
+                    <text
+                      x={padL - 8}
+                      y={y + 4}
+                      textAnchor="end"
+                      className="fill-[var(--brand-dim)] text-[10px]"
+                      style={{ fontFamily: 'IBM Plex Mono, monospace' }}
+                    >
+                      {tick.toFixed(1)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {chartData.weeks.map((wk, idx) => {
+                const x = getX(idx, chartData.weeks.length);
+                const label = wk <= 0 ? (wk === 0 ? 'Pre' : `${wk}w`) : `Wk ${wk}`;
+                return (
                   <text
-                    x={padL - 8}
-                    y={y + 4}
-                    textAnchor="end"
+                    key={wk}
+                    x={x}
+                    y={chartH - 8}
+                    textAnchor="middle"
                     className="fill-[var(--brand-dim)] text-[10px]"
                     style={{ fontFamily: 'IBM Plex Mono, monospace' }}
                   >
-                    {tick.toFixed(1)}
+                    {label}
                   </text>
-                </g>
-              );
-            })}
+                );
+              })}
 
-            {chartData.weeks.map((wk, idx) => {
-              const x = getX(idx, chartData.weeks.length);
-              const label = wk <= 0 ? (wk === 0 ? 'Pre' : `${wk}w`) : `Wk ${wk}`;
-              return (
-                <text
-                  key={wk}
-                  x={x}
-                  y={chartH - 8}
-                  textAnchor="middle"
-                  className="fill-[var(--brand-dim)] text-[10px]"
-                  style={{ fontFamily: 'IBM Plex Mono, monospace' }}
-                >
-                  {label}
-                </text>
-              );
-            })}
+              {rows.map((row) => {
+                const pts = chartData.weeks
+                  .map((wk, idx) => {
+                    const found = row.history.find((p) => p.week === wk);
+                    if (!found) return null;
+                    return { x: getX(idx, chartData.weeks.length), y: getY(found.rating), rating: found.rating };
+                  })
+                  .filter((p): p is { x: number; y: number; rating: number } => Boolean(p));
 
-            {rows.map((row) => {
-              const pts = chartData.weeks
-                .map((wk, idx) => {
-                  const found = row.history.find((p) => p.week === wk);
-                  if (!found) return null;
-                  return { x: getX(idx, chartData.weeks.length), y: getY(found.rating), rating: found.rating };
-                })
-                .filter((p): p is { x: number; y: number; rating: number } => Boolean(p));
-
-              if (pts.length === 0) return null;
-              const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-              const last = pts[pts.length - 1];
-              return (
-                <g key={row.id}>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={row.color}
-                    strokeWidth={row.isPlayer ? 2.6 : 1.75}
-                    strokeOpacity={row.isPlayer ? 1 : 0.78}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <circle
-                    cx={last.x}
-                    cy={last.y}
-                    r={row.isPlayer ? 4 : 3}
-                    fill={row.color}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      </section>
-
-      {/* Rival Snapshots & Industry News Wire */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
-          {rivals.map((r, idx) => (
-            <article
-              key={r.id}
-              className="bg-brand-surface border border-brand-line rounded-lg p-4 flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: RIVAL_LINE_COLORS[idx % RIVAL_LINE_COLORS.length] }}
-                      />
-                      <span className="font-display text-lg font-bold tracking-wide text-brand-ink">
-                        {r.shortName}
-                      </span>
-                    </div>
-                    <div className="text-xs text-brand-muted mt-0.5">{r.name}</div>
-                    <div className="text-[11px] text-brand-dim">{r.homeCity}</div>
-                  </div>
-                  <span
-                    className={`text-[11px] font-medium capitalize ${
-                      r.momentumTrend === 'rising'
-                        ? 'text-[#36C58D]'
-                        : r.momentumTrend === 'cooling'
-                        ? 'text-[#E06C78]'
-                        : 'text-brand-muted'
-                    }`}
-                  >
-                    {r.momentumTrend}
-                  </span>
-                </div>
-
-                <dl className="space-y-1.5 text-xs pt-2 border-t border-brand-line-subtle">
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-brand-dim">Flagship</dt>
-                    <dd className="text-brand-body truncate">{r.tvShowName}</dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-brand-dim">World Champ</dt>
-                    <dd className="text-brand-body truncate">{r.worldChampion}</dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-brand-dim">Top Draw</dt>
-                    <dd className="text-brand-body truncate">{r.topStar}</dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-brand-dim">Last Broadcast</dt>
-                    <dd className="font-mono-num text-brand-accent-text">{r.lastShowRating.toFixed(2)}★</dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-brand-dim">Last Gate</dt>
-                    <dd className="font-mono-num text-brand-body">{r.lastAttendance.toLocaleString()}</dd>
-                  </div>
-                </dl>
-              </div>
-
-              <p className="text-[11px] leading-relaxed text-brand-muted pt-2 border-t border-brand-line-subtle">
-                {r.recentHeadline}
-              </p>
-            </article>
-          ))}
-        </div>
+                if (pts.length === 0) return null;
+                const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+                const last = pts[pts.length - 1];
+                return (
+                  <g key={row.id}>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={row.color}
+                      strokeWidth={row.isPlayer ? 2.6 : 1.75}
+                      strokeOpacity={row.isPlayer ? 1 : 0.78}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <circle
+                      cx={last.x}
+                      cy={last.y}
+                      r={row.isPlayer ? 4 : 3}
+                      fill={row.color}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        </section>
 
         <aside className="bg-brand-surface border border-brand-line rounded-lg p-4">
           <h2 className="text-sm font-semibold text-brand-ink pb-3 border-b border-brand-line-subtle">
             Industry News Wire
           </h2>
-          <div className="divide-y divide-brand-line-subtle max-h-80 overflow-y-auto">
-            {news.slice(0, 10).map((item, idx) => (
-              <div key={`${item.week}-${item.promotionShort}-${idx}`} className="py-3 space-y-1">
+          <div className="divide-y divide-brand-line-subtle max-h-72 overflow-y-auto">
+            {news.slice(0, 14).map((item, idx) => (
+              <div key={`${item.week}-${item.promotionShort}-${idx}`} className="py-2.5 space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
                   <span
                     className={`font-semibold ${

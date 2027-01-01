@@ -34,20 +34,38 @@ export function deserializeGameState(raw: string): GameState | null {
     const hydratedRoster = parsed.roster.map((w) => {
       const portraitUrl = w.portraitUrl ?? WRESTLER_PORTRAITS[w.id];
       const crowdReaction = getCrowdReaction(w);
+      const bestFromRecent =
+        Array.isArray(w.recentRatings) && w.recentRatings.length > 0
+          ? Math.max(...w.recentRatings)
+          : 0;
       return {
         ...w,
         ...(portraitUrl ? { portraitUrl } : {}),
         crowdReaction,
+        matchLog: Array.isArray(w.matchLog) ? w.matchLog : [],
+        bestMatchRating:
+          typeof w.bestMatchRating === 'number' ? w.bestMatchRating : bestFromRecent,
+        consecutiveMatchWeeks:
+          typeof w.consecutiveMatchWeeks === 'number' ? w.consecutiveMatchWeeks : 0,
       };
     });
     const baseFreeAgents = Array.isArray(parsed.freeAgents)
       ? parsed.freeAgents.map((w) => {
           const portraitUrl = w.portraitUrl ?? WRESTLER_PORTRAITS[w.id];
           const crowdReaction = getCrowdReaction(w);
+          const bestFromRecent =
+            Array.isArray(w.recentRatings) && w.recentRatings.length > 0
+              ? Math.max(...w.recentRatings)
+              : 0;
           return {
             ...w,
             ...(portraitUrl ? { portraitUrl } : {}),
             crowdReaction,
+            matchLog: Array.isArray(w.matchLog) ? w.matchLog : [],
+            bestMatchRating:
+              typeof w.bestMatchRating === 'number' ? w.bestMatchRating : bestFromRecent,
+            consecutiveMatchWeeks:
+              typeof w.consecutiveMatchWeeks === 'number' ? w.consecutiveMatchWeeks : 0,
           };
         })
       : [];
@@ -65,14 +83,55 @@ export function deserializeGameState(raw: string): GameState | null {
         )
       : [];
 
+    const hydratedStorylines = Array.isArray(parsed.storylines)
+      ? parsed.storylines.map((st) => ({
+          ...st,
+          weeksAtPeak: typeof st.weeksAtPeak === 'number' ? st.weeksAtPeak : 0,
+          staleness: typeof st.staleness === 'number' ? st.staleness : 0,
+          twistUsed: Boolean(st.twistUsed),
+          dominance: st.dominance && typeof st.dominance === 'object' ? st.dominance : {},
+        }))
+      : [];
+
+    const defaultRivals = createInitialRivals(parsed.promotionId);
+    const hydratedRivals =
+      Array.isArray(parsed.rivals) && parsed.rivals.length > 0
+        ? parsed.rivals.map((r) => {
+            const seedMatch = defaultRivals.find((d) => d.id === r.id);
+            return {
+              ...r,
+              roster:
+                Array.isArray(r.roster) && r.roster.length > 0
+                  ? r.roster
+                  : seedMatch?.roster ?? [],
+              titles:
+                Array.isArray(r.titles) && r.titles.length > 0
+                  ? r.titles
+                  : seedMatch?.titles ?? [],
+              megaFeuds:
+                Array.isArray(r.megaFeuds) && r.megaFeuds.length > 0
+                  ? r.megaFeuds
+                  : seedMatch?.megaFeuds ?? [],
+              counterProgram: r.counterProgram ?? null,
+              weeklyWinsVsPlayer:
+                typeof r.weeklyWinsVsPlayer === 'number' ? r.weeklyWinsVsPlayer : 0,
+              weeklyLossesVsPlayer:
+                typeof r.weeklyLossesVsPlayer === 'number' ? r.weeklyLossesVsPlayer : 0,
+              recentShowRatings:
+                Array.isArray(r.recentShowRatings) && r.recentShowRatings.length > 0
+                  ? r.recentShowRatings
+                  : [r.lastShowRating],
+            };
+          })
+        : defaultRivals;
+
     return {
       ...(parsed as GameState),
       roster: hydratedRoster,
       freeAgents: hydratedFreeAgents,
+      storylines: hydratedStorylines,
       currentCard: hydratedCard,
-      rivals: Array.isArray(parsed.rivals) && parsed.rivals.length > 0
-        ? parsed.rivals
-        : createInitialRivals(parsed.promotionId),
+      rivals: hydratedRivals,
       industryNews: Array.isArray(parsed.industryNews) && parsed.industryNews.length > 0
         ? parsed.industryNews
         : createInitialIndustryNews(parsed.promotionId),
@@ -95,6 +154,11 @@ export function deserializeGameState(raw: string): GameState | null {
       briefcases: Array.isArray(parsed.briefcases)
         ? parsed.briefcases
         : createInitialBriefcases(parsed.promotionId),
+      contenderShots: Array.isArray(parsed.contenderShots) ? parsed.contenderShots : [],
+      gmActionsUsedWeek:
+        typeof parsed.gmActionsUsedWeek === 'number' ? parsed.gmActionsUsedWeek : undefined,
+      pleProductionBoost: Boolean(parsed.pleProductionBoost),
+      pleHypeBonus: typeof parsed.pleHypeBonus === 'number' ? parsed.pleHypeBonus : 0,
     };
   } catch {
     return null;

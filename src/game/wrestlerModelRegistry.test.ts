@@ -69,18 +69,23 @@ test('raw_cena is seeded in RAW, registered to the Mixamo rigged FBX, and all 7 
 
   const cenaSpec = getWrestlerModelSpec('raw_cena');
   assert.ok(cenaSpec, 'raw_cena must be registered in wrestlerModelRegistry');
-  assert.equal(cenaSpec.modelUrl, '/models/characters/john_cena_mixamo_rigged.fbx');
-  assert.equal(cenaSpec.format, 'fbx');
+  assert.equal(cenaSpec.modelUrl, '/models/characters/john_cena.glb');
+  assert.equal(cenaSpec.format, 'glb');
   assert.equal(cenaSpec.hipsBoneName, 'mixamorigHips');
 
-  // Unregistered wrestlers must fall back to procedural rigs cleanly
-  assert.equal(getWrestlerModelSpec('raw_gunther'), null);
+  // Unregistered wrestlers (e.g. non-RAW procedural stars) must fall back to procedural rigs cleanly
+  assert.equal(getWrestlerModelSpec('sd_ko'), null);
+  assert.equal(getWrestlerModelSpec('aew_ospreay'), null);
 
-  // Verify model and every referenced animation clip file exist and are non-empty on disk
+  // Verify upgraded textured GLB, original FBX backup, and every referenced animation clip file exist
   const publicDir = resolve(process.cwd(), 'public');
   const modelPath = resolve(publicDir, cenaSpec.modelUrl.replace(/^\/+/, ''));
   assert.ok(existsSync(modelPath), `Missing model file: ${modelPath}`);
-  assert.ok(statSync(modelPath).size > 100_000, 'Model FBX should be non-trivial binary');
+  assert.ok(statSync(modelPath).size > 500_000, 'Upgraded textured Cena GLB should be non-trivial binary');
+  assert.ok(
+    existsSync(resolve(publicDir, 'models/characters/john_cena_mixamo_rigged.fbx')),
+    'Original john_cena_mixamo_rigged.fbx must remain preserved on disk'
+  );
 
   const clips = resolveWrestlerClips(cenaSpec);
   const clipIds = new Set(clips.map((c) => c.id));

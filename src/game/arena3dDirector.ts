@@ -157,6 +157,8 @@ export interface ArenaMotionSignals {
   finisherMoveName?: string | null;
   finisherAttackerIdx?: number;
   flashBurst?: number;
+  pinCountBeat?: number;
+  isNearFallKickout?: boolean;
 }
 
 export type LowerThirdMode = 'entrance' | 'clash' | 'finish' | 'turn' | 'cashin' | null;
@@ -234,7 +236,7 @@ export function getBrandArenaPalette(promotionId: PromotionId): BrandArenaPalett
       primaryHex: '#D93B48',
       secondaryHex: '#F2F5FA',
       apronHex: '#180B0F',
-      matHex: '#D8DCE5',
+      matHex: '#C5CBD7',
       ropeTopHex: '#D93B48',
       ropeMidHex: '#E8EDF5',
       ropeBotHex: '#D93B48',
@@ -249,7 +251,7 @@ export function getBrandArenaPalette(promotionId: PromotionId): BrandArenaPalett
       primaryHex: '#3B82F6',
       secondaryHex: '#E8EDF5',
       apronHex: '#0A1324',
-      matHex: '#D5DCE8',
+      matHex: '#C2CAD8',
       ropeTopHex: '#2563EB',
       ropeMidHex: '#E8EDF5',
       ropeBotHex: '#2563EB',
@@ -441,8 +443,8 @@ export function computeChoreographyPlan(input: ChoreographyInput): ChoreographyF
 
   const defaultRef: RefereeTargetState = {
     visible: !isPromo,
-    position: { x: 0.4, y: RING_MAT_Y, z: -1.85 },
-    yaw: 0,
+    position: { x: -1.85, y: RING_MAT_Y, z: -1.95 },
+    yaw: 0.72,
     pose: 'ref_patrol',
     countBeat: 0,
   };
@@ -458,6 +460,8 @@ export function computeChoreographyPlan(input: ChoreographyInput): ChoreographyF
     finisherMoveName: null,
     finisherAttackerIdx: 0,
     flashBurst: 0,
+    pinCountBeat: 0,
+    isNearFallKickout: false,
   };
 
   // 1. CASH-IN SPRINT AT MINUTE 1
@@ -1033,17 +1037,19 @@ export function evaluateChoreographyMotion(
       if (!input.segFinished && (timeSec % 4.5) < 1.3) {
         // Final pin count moment leading right into celebration
         const phase = (timeSec % 4.5) / 1.3;
-        if (phase < 0.75) {
+        if (phase < 0.78) {
           winner.pose = 'pin_cover';
           winner.position = { x: -0.25, y: RING_MAT_Y, z: 0.1 };
+          const cBeat = Math.min(3, Math.floor(phase * 3.85) + 1);
           referee = {
             visible: true,
-            position: { x: 0.1, y: RING_MAT_Y, z: -0.95 },
-            yaw: 0.2,
+            position: { x: 0.92, y: RING_MAT_Y, z: -1.05 },
+            yaw: -0.68,
             pose: 'ref_count',
-            countBeat: Math.min(3, Math.floor(phase * 4) + 1),
+            countBeat: cBeat,
           };
-          spotLabel = referee.countBeat >= 3 ? '1... 2... 3!!' : `COUNTING... ${referee.countBeat}!`;
+          motion.pinCountBeat = cBeat;
+          spotLabel = cBeat >= 3 ? '1... 2... 3!! RING THE BELL!' : `COUNTING... ${cBeat}!`;
         }
       }
     }
@@ -1118,12 +1124,12 @@ export function evaluateChoreographyMotion(
     return { ...base, actors, referee, motion };
   }
 
-  // 2. Nearfall Sequence: Pin cover -> Ref slides in & counts 1... 2... KICKOUT!
+  // 2. Nearfall Sequence: Pin cover -> Ref slides to clear side flank & counts 1... 2... 2.9 KICKOUT!
   if (base.spotTag === 'nearfall') {
     const loop = (timeSec % 4.0) / 4.0;
     const slamBeat = Math.floor(timeSec / 4.0);
     if (loop < 0.7) {
-      // Pinning sequence with 1-2 referee count
+      // Pinning sequence with 1-2 referee count positioned cleanly off the camera-to-wrestlers line
       att.position = { x: -0.32, y: RING_MAT_Y, z: 0.12 };
       att.yaw = Math.PI * 0.5;
       att.pose = 'pin_cover';
@@ -1133,11 +1139,13 @@ export function evaluateChoreographyMotion(
       const cBeat = loop < 0.34 ? 1 : 2;
       referee = {
         visible: true,
-        position: { x: 0.18, y: RING_MAT_Y, z: -0.88 },
-        yaw: 0.12,
+        position: { x: 1.05, y: RING_MAT_Y, z: -1.08 },
+        yaw: -0.78,
         pose: 'ref_count',
         countBeat: cBeat,
       };
+      motion.pinCountBeat = cBeat;
+      motion.isNearFallKickout = false;
       spotLabel = cBeat === 1 ? 'ONE!!' : 'TWO!! ALMOST THREE!!';
       autoCamera = 'ringside';
     } else if (loop < 0.86) {
@@ -1150,13 +1158,15 @@ export function evaluateChoreographyMotion(
       def.pose = 'kickout';
       referee = {
         visible: true,
-        position: { x: 0.15, y: RING_MAT_Y, z: -1.1 },
-        yaw: 0.12,
+        position: { x: 1.35, y: RING_MAT_Y, z: -1.55 },
+        yaw: -0.72,
         pose: 'ref_patrol',
         countBeat: 0,
       };
-      spotLabel = 'KICKOUT AT TWO-AND-A-HALF!';
+      spotLabel = 'KICKOUT AT 2.9!!';
       motion.matRecoil = 0.28;
+      motion.pinCountBeat = 0;
+      motion.isNearFallKickout = true;
       motion.impactPoint = { x: 0.35, y: RING_MAT_Y, z: 0.12 };
       motion.impactPulseKey = slamBeat * 10 + 1;
       fovPulse = 4;
@@ -1170,8 +1180,8 @@ export function evaluateChoreographyMotion(
       def.pose = 'ready_stance';
       referee = {
         visible: true,
-        position: { x: 0.0, y: RING_MAT_Y, z: -1.55 },
-        yaw: 0,
+        position: { x: -1.85, y: RING_MAT_Y, z: -1.95 },
+        yaw: 0.75,
         pose: 'ref_patrol',
         countBeat: 0,
       };
@@ -1293,6 +1303,7 @@ export function evaluateChoreographyMotion(
       beatId,
       attackerStyle,
       defenderStyle,
+      attackerFinisherName: input.participants[attackerIdx]?.finisher,
     });
     att.position = { ...paired.attackerPos };
     def.position = { ...paired.defenderPos };
@@ -1304,6 +1315,9 @@ export function evaluateChoreographyMotion(
     autoCamera = paired.autoCamera;
     fovPulse = paired.fovPulse;
     Object.assign(motion, paired.motionPatch);
+    if (paired.motionPatch.finisherActive) {
+      motion.finisherAttackerIdx = attackerIdx;
+    }
   } else if (seqVariant === 0) {
     if (loop < 0.22) {
       // Collar lock & whip windup
@@ -1498,21 +1512,30 @@ export function evaluateChoreographyMotion(
     spotLabel = 'TRADING HEAVY STRIKES!';
   }
 
-  // Position referee dynamically circling out of the camera/action corridor
+  // Position referee dynamically on the open back-flank triangle so they NEVER obstruct
+  // the camera-to-wrestler sightline or photobomb directly behind close-up grapples.
   const actionMidX = (att.position.x + def.position.x) * 0.5;
   const actionMidZ = (att.position.z + def.position.z) * 0.5;
   if (att.pose === 'pin_cover') {
+    const refPinX = Math.max(-2.15, Math.min(2.15, actionMidX + (actionMidX >= 0 ? -1.05 : 1.05)));
+    const refPinZ = Math.max(-2.15, Math.min(2.15, actionMidZ - 1.05));
+    const pinBeat = motion.pinCountBeat && motion.pinCountBeat > 0
+      ? motion.pinCountBeat
+      : Math.floor((timeSec * 2) % 2) + 1;
+    motion.pinCountBeat = pinBeat;
     referee = {
       visible: true,
-      position: { x: actionMidX, y: RING_MAT_Y, z: actionMidZ - 0.95 },
-      yaw: 0,
+      position: { x: refPinX, y: RING_MAT_Y, z: refPinZ },
+      yaw: faceYaw({ x: refPinX, y: RING_MAT_Y, z: refPinZ }, { x: actionMidX, y: RING_MAT_Y, z: actionMidZ }),
       pose: 'ref_count',
-      countBeat: Math.floor((timeSec * 2) % 2) + 1,
+      countBeat: pinBeat,
     };
   } else {
-    const orbitAng = timeSec * 0.45 + 1.8;
-    const rx = Math.max(-2.1, Math.min(2.1, actionMidX + Math.cos(orbitAng) * 1.45));
-    const rz = Math.max(-2.1, Math.min(2.1, actionMidZ - 1.55 + Math.sin(orbitAng) * 0.45));
+    // Keep referee in the opposite far corner flank (> 2.0m away from grapple midpoint, never between cam & action)
+    const flankSide = autoCamera === 'ringside' ? -1 : autoCamera === 'corner' ? 1 : actionMidX >= 0 ? -1 : 1;
+    const sway = Math.sin(timeSec * 0.55) * 0.25;
+    const rx = Math.max(-2.2, Math.min(2.2, flankSide * 1.92 + sway * 0.4));
+    const rz = Math.max(-2.2, Math.min(-1.65, actionMidZ - 1.95 + Math.cos(timeSec * 0.45) * 0.18));
     referee = {
       visible: true,
       position: { x: rx, y: RING_MAT_Y, z: rz },
@@ -1524,23 +1547,23 @@ export function evaluateChoreographyMotion(
 
   focusTarget = {
     x: actionMidX,
-    y: Math.max(RING_MAT_Y + 0.9, (att.position.y + def.position.y) * 0.5 + 0.8),
+    y: Math.max(RING_MAT_Y + 0.92, (att.position.y + def.position.y) * 0.5 + 0.85),
     z: actionMidZ,
   };
 
   // Elevate signature finisher moment during high-heat late beats or heavy impact peaks
-  const isLateMatch = !isPromo && !input.segFinished && input.currentMinute / Math.max(1, input.plannedTotal) >= 0.78;
+  const isLateMatch = !isPromo && !input.segFinished && input.currentMinute / Math.max(1, input.plannedTotal) >= 0.72;
   const heavyImpact = motion.matRecoil >= 0.75 || motion.slowMoFactor <= 0.6;
-  if (heavyImpact && (isLateMatch || base.spotTag === 'call')) {
+  if (heavyImpact && (isLateMatch || base.spotTag === 'call' || motion.finisherActive)) {
     const finWrestler = input.participants[attackerIdx];
     motion.finisherActive = true;
-    motion.finisherMoveName = finWrestler?.finisher ?? 'Signature Finisher';
+    motion.finisherMoveName = finWrestler?.finisher ?? motion.finisherMoveName ?? 'Signature Finisher';
     motion.finisherAttackerIdx = attackerIdx;
-    motion.flashBurst = Math.max(motion.flashBurst ?? 0, isLateMatch ? 0.85 : 0.55);
+    motion.flashBurst = Math.max(motion.flashBurst ?? 0, isLateMatch ? 0.65 : 0.45);
     spotLabel = `FINISHER: ${motion.finisherMoveName.toUpperCase()}!`;
     fovPulse = Math.max(fovPulse, 8);
   } else if (heavyImpact) {
-    motion.flashBurst = Math.max(motion.flashBurst ?? 0, 0.35);
+    motion.flashBurst = Math.max(motion.flashBurst ?? 0, 0.28);
   }
 
   return {
@@ -1556,85 +1579,118 @@ export function evaluateChoreographyMotion(
       ...base.props,
       pyroActive: base.props.pyroActive || Boolean(motion.finisherActive),
       cornerPyroActive: base.props.cornerPyroActive || Boolean(motion.finisherActive && isLateMatch),
-      pyroIntensity: motion.finisherActive ? 1.3 : (base.props.pyroIntensity ?? 0.9),
+      pyroIntensity: motion.finisherActive ? 1.25 : (base.props.pyroIntensity ?? 0.9),
     },
   };
 }
 
+/**
+ * Computes action-aware camera framing that tracks the live centroid & bounding span
+ * of active ring wrestlers while staying elevated cleanly above the top rope (y = 2.43m at z = 2.82m)
+ * so close-up grapples, finishers, and pinfalls remain crisp and unobstructed.
+ */
 export function computeCameraRigTarget(
   preset: ActiveCameraAngle,
   choreography: ChoreographyFrame,
   timeSec: number
 ): CameraRigTarget {
-  const focus = choreography.focusTarget;
-  const driftX = Math.sin(timeSec * 0.65) * 0.28;
-  const driftY = Math.cos(timeSec * 0.45) * 0.1;
+  const driftX = Math.sin(timeSec * 0.6) * 0.2;
+  const driftY = Math.cos(timeSec * 0.45) * 0.08;
 
-  // Compute live bounding span of active ring actors so both wrestlers stay framed cleanly
+  // Derive true live action centroid & span from active in-ring participants
+  const ringActors = choreography.actors.filter(
+    (a) => Math.abs(a.position.x) <= 3.3 && a.position.z >= -3.3 && a.position.z <= 3.3
+  );
+  let focus: Vec3Tuple = { ...choreography.focusTarget };
   let actorSpan = 1.6;
-  if (choreography.actors.length >= 2) {
-    const a = choreography.actors[0].position;
-    const b = choreography.actors[1].position;
-    if (a.z < 3.4 && b.z < 3.4) {
-      actorSpan = Math.max(1.1, Math.min(4.8, Math.hypot(b.x - a.x, b.z - a.z)));
+  if (ringActors.length >= 2) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, sumY = 0;
+    for (const ra of ringActors) {
+      if (ra.position.x < minX) minX = ra.position.x;
+      if (ra.position.x > maxX) maxX = ra.position.x;
+      if (ra.position.z < minZ) minZ = ra.position.z;
+      if (ra.position.z > maxZ) maxZ = ra.position.z;
+      sumY += ra.position.y;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const avgY = sumY / ringActors.length;
+    actorSpan = Math.max(1.0, Math.min(4.8, Math.hypot(maxX - minX, maxZ - minZ)));
+    // Blend computed action centroid tightly into focusTarget when inside the ring
+    if (choreography.spotTag !== 'entrance') {
+      focus = {
+        x: cx,
+        y: Math.max(RING_MAT_Y + 0.88, avgY + 0.88),
+        z: cz,
+      };
     }
   }
-  const spanZoom = Math.max(0, (actorSpan - 2.0) * 0.62);
+
+  const spanZoom = Math.max(0, (actorSpan - 1.9) * 0.58);
+  const isPinOrSub = choreography.actors.some(
+    (a) => a.pose === 'pin_cover' || a.pose === 'submission_hold'
+  );
   const isDramaticClose =
     Boolean(choreography.motion.finisherActive) ||
     choreography.spotTag === 'victory' ||
-    choreography.actors.some((a) => a.pose === 'pin_cover' || a.pose === 'submission_hold');
-  const dramaZoomIn = isDramaticClose ? -0.95 : 0;
+    isPinOrSub;
+  const dramaZoomIn = isDramaticClose ? -0.8 : 0;
 
   switch (preset) {
     case 'hard_cam':
       return {
         position: {
-          x: driftX * 0.55 + focus.x * 0.34,
-          y: 3.95 + driftY + spanZoom * 0.25,
-          z: Math.max(6.8, 8.4 + spanZoom + dramaZoomIn),
+          x: focus.x * 0.52 + driftX * 0.45,
+          y: 4.45 + driftY + spanZoom * 0.24,
+          z: Math.max(7.2, focus.z + 8.35 + spanZoom + dramaZoomIn),
         },
         lookAt: {
-          x: focus.x * 0.72,
-          y: Math.max(RING_MAT_Y + 0.82, focus.y * 0.94),
-          z: focus.z * 0.52 - 0.12,
+          x: focus.x * 0.88,
+          y: Math.max(RING_MAT_Y + 0.78, focus.y * 0.96),
+          z: focus.z * 0.82 - 0.08,
         },
-        fov: Math.max(31, 36 + choreography.fovPulse * 0.42 - (isDramaticClose ? 2.5 : 0)),
+        fov: Math.max(31, 35.5 + choreography.fovPulse * 0.38 - (isDramaticClose ? 2.5 : 0)),
       };
     case 'ringside':
+      // Elevated ringside jib close-up: tracks active wrestlers directly while clearing the top rope (2.43m)
       return {
         position: {
-          x: 2.35 + Math.sin(timeSec * 0.5) * 0.45 + spanZoom * 0.35,
-          y: 2.95 + driftY,
-          z: Math.max(4.8, 5.95 + spanZoom * 0.45 + dramaZoomIn * 0.5),
+          x: focus.x + 2.15 + Math.sin(timeSec * 0.48) * 0.28 + spanZoom * 0.3,
+          y: (isPinOrSub ? 3.55 : 3.78) + driftY + spanZoom * 0.16,
+          z: Math.max(4.75, focus.z + 5.15 + spanZoom * 0.42 + dramaZoomIn * 0.45),
         },
         lookAt: {
-          x: focus.x * 0.82,
-          y: Math.max(RING_MAT_Y + 0.82, focus.y * 0.95),
-          z: focus.z * 0.75,
+          x: focus.x,
+          y: Math.max(RING_MAT_Y + (isPinOrSub ? 0.58 : 0.88), focus.y),
+          z: focus.z,
         },
-        fov: Math.max(33, 38.5 + choreography.fovPulse * 0.45 - (isDramaticClose ? 2 : 0)),
+        fov: Math.max(31, 36.5 + choreography.fovPulse * 0.42 - (isDramaticClose ? 2.5 : 0)),
       };
     case 'ramp':
       return {
-        position: { x: -3.0 + driftX * 0.5, y: 2.95, z: Math.max(-4.5, focus.z + 4.8) },
+        position: { x: -3.0 + driftX * 0.5, y: 3.05, z: Math.max(-4.5, focus.z + 4.8) },
         lookAt: { x: focus.x * 0.5, y: focus.y + 0.25, z: Math.min(-3.5, focus.z - 1.5) },
         fov: 44 + choreography.fovPulse * 0.6,
       };
     case 'corner':
+      // High-angle turnbuckle boom: frames grapple/finisher impact cleanly above top rope & post
       return {
         position: {
-          x: -2.15 - spanZoom * 0.25,
-          y: 3.25 + driftY,
-          z: Math.max(4.6, 5.65 + spanZoom * 0.4 + dramaZoomIn * 0.45),
+          x: focus.x - 2.3 - spanZoom * 0.22,
+          y: 3.92 + driftY + spanZoom * 0.16,
+          z: Math.max(4.65, focus.z + 4.95 + spanZoom * 0.38 + dramaZoomIn * 0.4),
         },
-        lookAt: { x: focus.x * 0.84, y: focus.y + 0.22, z: focus.z * 0.84 },
-        fov: Math.max(32, 35.5 + choreography.fovPulse * 0.5 - (isDramaticClose ? 2 : 0)),
+        lookAt: {
+          x: focus.x,
+          y: Math.max(RING_MAT_Y + 0.85, focus.y + 0.1),
+          z: focus.z,
+        },
+        fov: Math.max(31, 35.0 + choreography.fovPulse * 0.45 - (isDramaticClose ? 2.2 : 0)),
       };
     case 'overhead':
       return {
-        position: { x: driftX * 1.1, y: 11.0, z: 5.6 },
-        lookAt: { x: focus.x * 0.35, y: RING_MAT_Y + 0.5, z: -0.3 },
+        position: { x: focus.x * 0.4 + driftX * 0.8, y: 11.0, z: focus.z + 5.6 },
+        lookAt: { x: focus.x * 0.6, y: RING_MAT_Y + 0.5, z: focus.z - 0.2 },
         fov: 42,
       };
   }

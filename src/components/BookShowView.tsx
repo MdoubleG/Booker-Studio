@@ -14,7 +14,13 @@ import {
   Undo2,
 } from 'lucide-react';
 import { PROMO_TYPE_META } from '../game/catalog';
-import { getCurrentShow, previewSegmentResult, validateCard } from '../game/engine';
+import {
+  checkBlowoffEligibility,
+  getCurrentShow,
+  isWorldChampionship,
+  previewSegmentResult,
+  validateCard,
+} from '../game/engine';
 import { FINISH_META, MATCH_TYPE_META, resolveMatchMeta, ROAD_AGENT_META } from '../game/rating';
 import {
   BookedSegment,
@@ -751,9 +757,13 @@ export function BookShowView({
                 Storyline Tie-In
                 <select
                   value={selectedSeg.storylineId ?? ''}
-                  onChange={(e) =>
-                    updateSegment(selectedSeg.id, { storylineId: e.target.value || null })
-                  }
+                  onChange={(e) => {
+                    const nextStoryId = e.target.value || null;
+                    updateSegment(selectedSeg.id, {
+                      storylineId: nextStoryId,
+                      ...(nextStoryId ? {} : { isBlowoff: false }),
+                    });
+                  }}
                   className="mt-1 w-full px-2.5 py-2 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body"
                 >
                   <option value="">None (Standalone)</option>
@@ -768,63 +778,192 @@ export function BookShowView({
               </label>
             </div>
 
-            {selectedSeg.type === 'match' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <label className="text-xs text-brand-muted">
-                  Championship
-                  <select
-                    value={selectedSeg.championshipId ?? ''}
-                    onChange={(e) =>
-                      updateSegment(selectedSeg.id, { championshipId: e.target.value || null })
-                    }
-                    className="mt-1 w-full px-2.5 py-2 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body"
-                  >
-                    <option value="">Non-Title</option>
-                    {state.championships.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+            {selectedSeg.type === 'match' && (() => {
+              const otherTvTitleSeg =
+                show.tier === 'tv'
+                  ? state.currentCard.find(
+                      (s) => s.id !== selectedSeg.id && s.type === 'match' && Boolean(s.championshipId)
+                    )
+                  : undefined;
+              const selectedChamp = state.championships.find((c) => c.id === selectedSeg.championshipId);
+              const needsMainEventMove =
+                show.tier === 'tv' &&
+                Boolean(selectedChamp && !isWorldChampionship(selectedChamp)) &&
+                !selectedSeg.isMainEvent;
+              const linkedStory = state.storylines.find((s) => s.id === selectedSeg.storylineId) ?? null;
+              const blowoffCheck = checkBlowoffEligibility(selectedSeg, linkedStory, state.roster);
 
-                <label className="text-xs text-brand-muted">
-                  Booked Finish
-                  <select
-                    value={selectedSeg.finish}
-                    onChange={(e) =>
-                      updateSegment(selectedSeg.id, { finish: e.target.value as FinishType })
-                    }
-                    className="mt-1 w-full px-2.5 py-2 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body"
-                  >
-                    {Object.entries(FINISH_META).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              return (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <label className="text-xs text-brand-muted">
+                      Championship {show.tier === 'tv' ? '(Max 1 TV Midcard/Tag)' : '(PLE Multi-Title)'}
+                      <select
+                        value={selectedSeg.championshipId ?? ''}
+                        onChange={(e) => {
+                          const cid = e.target.value || null;
+                          updateSegment(selectedSeg.id, {
+                            championshipId: cid,
+                            ...(cid ? { isContenderMatch: false, contenderChampionshipId: null } : {}),
+                          });
+                        }}
+                        className="mt-1 w-full px-2.5 py-2 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body"
+                      >
+                        <option value="">Non-Title</option>
+                        {state.championships.map((c) => {
+                          const blockedWorldTv = show.tier === 'tv' && isWorldChampionship(c);
+                          const blockedTvCap =
+                            show.tier === 'tv' && Boolean(otherTvTitleSeg) && selectedSeg.championshipId !== c.id;
+                          const isDisabled = blockedWorldTv || blockedTvCap;
+                          return (
+                            <option key={c.id} value={c.id} disabled={isDisabled}>
+                              {c.name}
+                              {blockedWorldTv
+                                ? ' (PLE Only)'
+                                : blockedTvCap
+                                ? ' (1 TV Title Booked)'
+                                : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
 
-                <label className="text-xs text-brand-muted">
-                  Road Agent Focus
-                  <select
-                    value={selectedSeg.roadAgentFocus}
+                    <label className="text-xs text-brand-muted">
+                      Booked Finish
+                      <select
+                        value={selectedSeg.finish}
+                        onChange={(e) =>
+                          updateSegment(selectedSeg.id, { finish: e.target.value as FinishType })
+                        }
+                        className="mt-1 w-full px-2.5 py-2 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body"
+                      >
+                        {Object.entries(FINISH_META).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="text-xs text-brand-muted">
+                      Road Agent Focus
+                      <select
+                        value={selectedSeg.roadAgentFocus}
+                        onChange={(e) =>
+                          updateSegment(selectedSeg.id, {
+                            roadAgentFocus: e.target.value as RoadAgentFocus,
+                          })
+                        }
+                        className="mt-1 w-full px-2.5 py-2 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body"
+                      >
+                        {Object.entries(ROAD_AGENT_META).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {needsMainEventMove && (
+                    <div className="rounded-md bg-brand-sidebar border border-brand-accent/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-brand-body">
+                        Weekly TV title defenses carry extra prestige in the Main Event (-3.5 rating drag in the undercard).
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => moveSegment(selectedIndex, state.currentCard.length - 1)}
+                        className="px-3 py-1 rounded bg-brand-accent text-brand-accent-ink font-semibold hover:bg-brand-accent-hover cursor-pointer shrink-0"
+                      >
+                        Move to Main Event
+                      </button>
+                    </div>
+                  )}
+
+                  {linkedStory && (
+                    <div className="rounded-md bg-brand-sidebar border border-brand-line-subtle px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <label
+                        className={`inline-flex items-center gap-2 font-medium ${
+                          blowoffCheck.eligible || selectedSeg.isBlowoff
+                            ? 'text-brand-body cursor-pointer'
+                            : 'text-brand-dim cursor-not-allowed'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedSeg.isBlowoff)}
+                          disabled={!blowoffCheck.eligible && !selectedSeg.isBlowoff}
+                          onChange={(e) =>
+                            updateSegment(selectedSeg.id, { isBlowoff: e.target.checked })
+                          }
+                          className="accent-brand-accent"
+                        />
+                        <span>Feud Blowoff Match (Direct Rivalry Payoff)</span>
+                      </label>
+                      <span
+                        className={`text-[11px] ${
+                          blowoffCheck.eligible ? 'text-[#22A06B]' : 'text-brand-muted'
+                        }`}
+                      >
+                        {blowoffCheck.eligible
+                          ? 'Direct face-off verified · Heat 75+ ready'
+                          : blowoffCheck.reason}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {selectedSeg.type === 'match' && !selectedSeg.championshipId && (
+              <div className="rounded-md bg-brand-sidebar border border-brand-line-subtle px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <label className="inline-flex items-center gap-2 text-brand-body font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedSeg.isContenderMatch)}
                     onChange={(e) =>
                       updateSegment(selectedSeg.id, {
-                        roadAgentFocus: e.target.value as RoadAgentFocus,
+                        isContenderMatch: e.target.checked,
+                        contenderChampionshipId: e.target.checked
+                          ? selectedSeg.contenderChampionshipId ?? state.championships[0]?.id ?? null
+                          : null,
                       })
                     }
-                    className="mt-1 w-full px-2.5 py-2 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body"
+                    className="accent-brand-accent"
+                  />
+                  <span>#1 Contender Match (Winner earns Title Shot)</span>
+                </label>
+                {selectedSeg.isContenderMatch && (
+                  <select
+                    aria-label="Target championship for #1 Contender Match"
+                    value={selectedSeg.contenderChampionshipId ?? state.championships[0]?.id ?? ''}
+                    onChange={(e) =>
+                      updateSegment(selectedSeg.id, { contenderChampionshipId: e.target.value || null })
+                    }
+                    className="px-2.5 py-1 rounded bg-brand-raised border border-brand-line text-xs text-brand-body"
                   >
-                    {Object.entries(ROAD_AGENT_META).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v.label}
+                    {state.championships.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        For {c.name}
                       </option>
                     ))}
                   </select>
-                </label>
+                )}
               </div>
             )}
+
+            {selectedSeg.type === 'match' &&
+              selectedSeg.championshipId &&
+              (state.contenderShots ?? []).some(
+                (shot) =>
+                  shot.championshipId === selectedSeg.championshipId &&
+                  selectedSeg.participantIds.includes(shot.wrestlerId)
+              ) && (
+                <div className="rounded-md bg-brand-elevated/70 border border-brand-accent/60 px-3.5 py-2 text-xs text-brand-accent-text font-medium">
+                  Earned #1 Contender Title Shot active in this match (+3.8 rating &amp; +10 heat bonus).
+                </div>
+              )}
 
             {selectedSeg.type === 'promo' && (() => {
               const pMeta = PROMO_TYPE_META[selectedSeg.promoType ?? 'in_ring_confrontation'];
@@ -907,7 +1046,17 @@ export function BookShowView({
                                 : 'bg-brand-raised border-brand-line text-brand-muted hover:border-brand-accent-muted cursor-pointer'
                             }`}
                           >
-                            <div className="font-medium truncate">{w.name}</div>
+                            <div className="font-medium truncate flex items-center justify-between gap-1">
+                              <span className="truncate">{w.name}</span>
+                              {(w.consecutiveMatchWeeks ?? 0) >= 4 && (
+                                <span
+                                  title={`Wrestled ${w.consecutiveMatchWeeks} consecutive weeks — crowd overexposure risk`}
+                                  className="text-[10px] font-mono-num text-[#E06C78] shrink-0"
+                                >
+                                  {w.consecutiveMatchWeeks}w TV
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[11px] font-mono-num text-brand-dim truncate">
                               {crossGenderBlocked
                                 ? 'Cross-gender matches disabled'

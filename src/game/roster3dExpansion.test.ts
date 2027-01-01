@@ -30,19 +30,46 @@ if (typeof (globalThis as any).createImageBitmap === 'undefined') {
   });
 }
 
-const TEN_NEW_CHARACTERS = [
+const ALL_RIGGED_GLB_CHARACTERS = [
   // 5 Original Custom Wrestlers
-  { id: 'orig_titan_korrigan', name: 'Titan Korrigan', heightM: 1.95, kind: 'original' },
-  { id: 'orig_cole_mercer', name: 'Cole Mercer', heightM: 1.85, kind: 'original' },
-  { id: 'orig_kairo_vex', name: 'Kairo Vex', heightM: 1.78, kind: 'original' },
-  { id: 'orig_viktor_kowalski', name: 'Viktor Kowalski', heightM: 1.83, kind: 'original' },
-  { id: 'orig_brokk_stonewall', name: 'Brokk Stonewall', heightM: 2.05, kind: 'original' },
-  // 5 Private Development WWE Prototypes
-  { id: 'raw_seth', name: 'Seth Rollins', heightM: 1.86, kind: 'wwe' },
-  { id: 'sd_cody', name: 'Cody Rhodes', heightM: 1.88, kind: 'wwe' },
-  { id: 'sd_roman', name: 'Roman Reigns', heightM: 1.91, kind: 'wwe' },
-  { id: 'raw_punk', name: 'CM Punk', heightM: 1.87, kind: 'wwe' },
-  { id: 'sd_orton', name: 'Randy Orton', heightM: 1.96, kind: 'wwe' },
+  { id: 'orig_titan_korrigan', name: 'Titan Korrigan', heightM: 1.95, kind: 'original', maxTris: 36_000 },
+  { id: 'orig_cole_mercer', name: 'Cole Mercer', heightM: 1.85, kind: 'original', maxTris: 36_000 },
+  { id: 'orig_kairo_vex', name: 'Kairo Vex', heightM: 1.78, kind: 'original', maxTris: 36_000 },
+  { id: 'orig_viktor_kowalski', name: 'Viktor Kowalski', heightM: 1.83, kind: 'original', maxTris: 36_000 },
+  { id: 'orig_brokk_stonewall', name: 'Brokk Stonewall', heightM: 2.05, kind: 'original', maxTris: 36_000 },
+  // 5 Previous Private Development WWE Prototypes
+  { id: 'raw_seth', name: 'Seth Rollins', heightM: 1.86, kind: 'wwe', maxTris: 36_000 },
+  { id: 'sd_cody', name: 'Cody Rhodes', heightM: 1.88, kind: 'wwe', maxTris: 36_000 },
+  { id: 'sd_roman', name: 'Roman Reigns', heightM: 1.91, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_punk', name: 'CM Punk', heightM: 1.87, kind: 'wwe', maxTris: 36_000 },
+  { id: 'sd_orton', name: 'Randy Orton', heightM: 1.96, kind: 'wwe', maxTris: 36_000 },
+  // 10 New Private Development WWE Prototypes
+  { id: 'raw_drew', name: 'Drew McIntyre', heightM: 1.96, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_gunther', name: 'Gunther', heightM: 1.93, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_sami', name: 'Sami Zayn', heightM: 1.85, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_rhea', name: 'Rhea Ripley', heightM: 1.73, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_liv', name: 'Liv Morgan', heightM: 1.63, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_sheamus', name: 'Sheamus', heightM: 1.93, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_bron', name: 'Bron Breakker', heightM: 1.84, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_finn', name: 'Finn Balor', heightM: 1.80, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_iyo', name: 'Iyo Sky', heightM: 1.58, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_jey', name: 'Jey Uso', heightM: 1.88, kind: 'wwe', maxTris: 36_000 },
+  // Remaining 13 RAW Superstars (Completing 26/26 RAW 3D Roster)
+  { id: 'raw_jd', name: 'JD McDonagh', heightM: 1.78, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_dom', name: 'Dominik Mysterio', heightM: 1.85, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_priest', name: 'Damian Priest', heightM: 1.96, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_bronson', name: 'Bronson Reed', heightM: 1.83, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_kaiser', name: 'Ludwig Kaiser', heightM: 1.91, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_gable', name: 'Chad Gable', heightM: 1.73, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_penta', name: 'Penta', heightM: 1.80, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_ilja', name: 'Ilja Dragunov', heightM: 1.78, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_becky', name: 'Becky Lynch', heightM: 1.68, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_lyra', name: 'Lyra Valkyria', heightM: 1.60, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_raquel', name: 'Raquel Rodriguez', heightM: 1.83, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_shayna', name: 'Shayna Baszler', heightM: 1.70, kind: 'wwe', maxTris: 36_000 },
+  { id: 'raw_zoey', name: 'Zoey Stark', heightM: 1.70, kind: 'wwe', maxTris: 36_000 },
+  // Upgraded PBR-Textured John Cena (65-bone preserved Mixamo rig)
+  { id: 'raw_cena', name: 'John Cena', heightM: 1.94, kind: 'wwe', maxTris: 45_000 },
 ] as const;
 
 const REQUIRED_MIXAMO_BONES = [
@@ -73,15 +100,20 @@ async function parseGlbFromDisk(absPath: string): Promise<any> {
   return await new Promise((res, rej) => loader.parse(ab, '', res, rej));
 }
 
-test('all 10 new rigged 3D wrestlers are registered, linked to playable Booker roster/free-agent IDs, and preserve save compatibility', () => {
+test('all 34 rigged 3D wrestlers are registered (including 100% of RAW 26/26), linked to playable Booker roster/free-agent IDs, and preserve save compatibility', () => {
   const raw = createInitialState('wwe_raw');
   const sd = createInitialState('wwe_sd');
   const aew = createInitialState('aew');
 
   const registered = listRegisteredWrestlerModels();
-  assert.ok(registered.length >= 12, `Expected >= 12 registered models (10 new + Cena), got ${registered.length}`);
+  assert.ok(registered.length >= 35, `Expected >= 35 registered models (34 wrestlers + demo alias), got ${registered.length}`);
 
-  for (const ch of TEN_NEW_CHARACTERS) {
+  // Verify 100% (26/26) of the RAW roster is 3D rigged
+  const rawUnrigged = raw.roster.filter((w) => !getWrestlerModelSpec(w.id));
+  assert.equal(rawUnrigged.length, 0, `Expected 100% RAW 3D coverage, missing: ${rawUnrigged.map((w) => w.id).join(', ')}`);
+  assert.equal(raw.roster.length, 26, `Expected 26 RAW superstars, got ${raw.roster.length}`);
+
+  for (const ch of ALL_RIGGED_GLB_CHARACTERS) {
     const spec = getWrestlerModelSpec(ch.id);
     assert.ok(spec, `Missing WrestlerModelRegistry entry for ${ch.id}`);
     assert.equal(spec.format, 'glb');
@@ -108,17 +140,17 @@ test('all 10 new rigged 3D wrestlers are registered, linked to playable Booker r
   if (!restored) {
     assert.fail('Older save without orig_* free agents must still deserialize');
   }
-  for (const ch of TEN_NEW_CHARACTERS.filter((c) => c.kind === 'original')) {
+  for (const ch of ALL_RIGGED_GLB_CHARACTERS.filter((c) => c.kind === 'original')) {
     const count: number = restored.freeAgents.filter((w) => w.id === ch.id).length;
     assert.equal(count, 1, `Hydrated save must include ${ch.id} exactly once`);
   }
 
-  // Procedural fallback still intact for unregistered wrestlers
-  assert.equal(getWrestlerModelSpec('raw_gunther'), null);
+  // Procedural fallback still intact for unregistered SmackDown / AEW wrestlers
+  assert.equal(getWrestlerModelSpec('sd_ko'), null);
   assert.equal(getWrestlerModelSpec('aew_ospreay'), null);
 });
 
-test('all 10 GLB character files pass Three.js skeleton, skin weights, texture, height, triangle budget, and CC0 animation playback gates', async () => {
+test('all 34 GLB character files pass Three.js skeleton, skin weights, texture, height, triangle budget, and CC0 animation playback gates', async () => {
   const publicDir = resolve(process.cwd(), 'public');
   const cc0Path = resolve(publicDir, CC0_WRESTLING_PACK_URL.replace(/^\/+/, ''));
   assert.ok(existsSync(cc0Path), 'Missing CC0 wrestling animation pack GLB');
@@ -144,7 +176,7 @@ test('all 10 GLB character files pass Three.js skeleton, skin weights, texture, 
     cc0Clips.find((c) => c.name === 'cc0_victory_chant')!,
   ];
 
-  for (const ch of TEN_NEW_CHARACTERS) {
+  for (const ch of ALL_RIGGED_GLB_CHARACTERS) {
     const spec = getWrestlerModelSpec(ch.id)!;
     const absPath = resolve(publicDir, spec.modelUrl.replace(/^\/+/, ''));
     assert.ok(existsSync(absPath), `Missing character GLB: ${absPath}`);
@@ -196,7 +228,7 @@ test('all 10 GLB character files pass Three.js skeleton, skin weights, texture, 
       assert.ok(bones.has(reqBone), `${ch.id} missing required Mixamo bone ${reqBone}`);
     }
     assert.ok(texturedMaterials >= 3, `${ch.id} expected embedded PBR textures, got ${texturedMaterials}`);
-    assert.ok(totalTris >= 5_000 && totalTris <= 36_000, `${ch.id} triangle count ${Math.round(totalTris)} out of 5k..36k budget`);
+    assert.ok(totalTris >= 5_000 && totalTris <= ch.maxTris, `${ch.id} triangle count ${Math.round(totalTris)} out of 5k..${ch.maxTris} budget`);
 
     // Height & floor grounding gate
     const box = new THREE.Box3().setFromObject(root);

@@ -12,6 +12,7 @@ import {
   createLightBeamTexture,
   createMatBumpTexture,
   createRingMatTexture,
+  createWoodTableTexture,
 } from './arenaTextures';
 import { ArenaSponsorDeal } from '../../game/types';
 
@@ -92,6 +93,7 @@ export interface ArenaWorld {
     maxAnisotropy: number,
     sponsorDeal?: ArenaSponsorDeal
   ) => void;
+  getCurrentMatSurfaceY: () => number;
   dispose: () => void;
 }
 
@@ -152,11 +154,14 @@ export function createArenaWorld(
       metalness: 0.92,
     })
   );
+  const woodTex = createWoodTableTexture(maxAnisotropy);
+  texs.push(woodTex);
   const woodMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#6B4226',
-      roughness: 0.65,
-      metalness: 0.06,
+      color: 0xffffff,
+      map: woodTex,
+      roughness: 0.82,
+      metalness: 0.04,
     })
   );
   const brandPadMat = trackMat(
@@ -355,11 +360,13 @@ export function createArenaWorld(
   const ringGroup = new THREE.Group();
   root.add(ringGroup);
 
+  const RING_MAT_THICKNESS = 0.06;
+  const ringBaseHeight = RING_MAT_Y - RING_MAT_THICKNESS;
   const ringBase = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(6.2, RING_MAT_Y - 0.03, 6.2)),
+    trackGeo(new THREE.BoxGeometry(6.2, ringBaseHeight, 6.2)),
     darkMetalMat
   );
-  ringBase.position.y = (RING_MAT_Y - 0.03) * 0.5;
+  ringBase.position.y = ringBaseHeight * 0.5;
   ringBase.receiveShadow = true;
   ringBase.castShadow = true;
   ringGroup.add(ringBase);
@@ -374,19 +381,20 @@ export function createArenaWorld(
       color: 0xffffff,
       map: matTex,
       bumpMap: matBumpTex,
-      bumpScale: 0.018,
-      roughness: 0.72,
-      metalness: 0.04,
+      bumpScale: 0.032,
+      roughness: 0.92,
+      metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     })
   );
   const ringMatMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(6.05, 0.06, 6.05)),
+    trackGeo(new THREE.BoxGeometry(6.05, RING_MAT_THICKNESS, 6.05)),
     ringMatMaterial
   );
-  const baseMatY = RING_MAT_Y - 0.02;
+  // Top surface at rest is strictly baseMatY + RING_MAT_THICKNESS / 2 === RING_MAT_Y (1.08m)
+  const baseMatY = RING_MAT_Y - RING_MAT_THICKNESS * 0.5;
   ringMatMesh.position.y = baseMatY;
   ringMatMesh.receiveShadow = true;
   ringGroup.add(ringMatMesh);
@@ -880,23 +888,39 @@ export function createArenaWorld(
   root.add(chairsGroup);
 
   const breakTableGroup = new THREE.Group();
-  breakTableGroup.position.set(1.65, RING_MAT_Y, -1.65);
-  breakTableGroup.rotation.y = -Math.PI * 0.22;
-  const halfGeo = trackGeo(new THREE.BoxGeometry(0.95, 0.07, 0.85));
-  const breakTableLeftHalf = new THREE.Mesh(halfGeo, woodMat);
-  breakTableLeftHalf.position.set(-0.48, 0.74, 0);
-  const breakTableRightHalf = new THREE.Mesh(halfGeo, woodMat);
-  breakTableRightHalf.position.set(0.48, 0.74, 0);
+  breakTableGroup.position.set(2.05, RING_MAT_Y, -2.05);
+  breakTableGroup.rotation.y = -Math.PI * 0.25;
+  const halfGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.06, 0.82));
+  const halfRailGeo = trackGeo(new THREE.BoxGeometry(0.94, 0.045, 0.84));
+  const breakLegGeo = trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.72, 8));
+
+  const buildTableHalf = (sideSign: -1 | 1): THREE.Mesh => {
+    const half = new THREE.Mesh(halfGeo, woodMat);
+    half.position.set(sideSign * 0.46, 0.74, 0);
+    half.castShadow = true;
+    half.receiveShadow = true;
+    const rail = new THREE.Mesh(halfRailGeo, darkMetalMat);
+    rail.position.set(0, -0.04, 0);
+    half.add(rail);
+    for (const lz of [-0.32, 0.32]) {
+      const leg = new THREE.Mesh(breakLegGeo, chromeMat);
+      leg.position.set(sideSign * 0.36, -0.37, lz);
+      half.add(leg);
+    }
+    return half;
+  };
+  const breakTableLeftHalf = buildTableHalf(-1);
+  const breakTableRightHalf = buildTableHalf(1);
   breakTableGroup.add(breakTableLeftHalf, breakTableRightHalf);
   breakTableGroup.visible = false;
   root.add(breakTableGroup);
 
-  // 6. Broadcast Arena Lighting Rig (key spotlight + cool rim + warm front TV fill for wrestler definition)
-  const hemiLight = new THREE.HemisphereLight('#85AEF5', '#101521', 0.72);
+  // 6. Broadcast Arena Lighting Rig (balanced key spotlight + cool rim + subtle front fill for crisp material contrast)
+  const hemiLight = new THREE.HemisphereLight('#7E9FD4', '#0E1320', 0.42);
   root.add(hemiLight);
 
   const shadowSize = quality?.shadowMapSize ?? 1024;
-  const ringSpotLight = new THREE.SpotLight('#FFF4DC', 72, 42, Math.PI * 0.28, 0.48, 1.32);
+  const ringSpotLight = new THREE.SpotLight('#FFF2DC', 38, 42, Math.PI * 0.28, 0.56, 1.45);
   ringSpotLight.position.set(3.2, 12.4, 5.2);
   ringSpotLight.castShadow = quality?.enableShadows ?? true;
   ringSpotLight.shadow.mapSize.set(shadowSize, shadowSize);
@@ -905,12 +929,12 @@ export function createArenaWorld(
   ringSpotLight.target.position.set(0, RING_MAT_Y, 0);
   root.add(ringSpotLight, ringSpotLight.target);
 
-  const rimLight = new THREE.DirectionalLight('#60A5FA', 1.45);
+  const rimLight = new THREE.DirectionalLight('#5B8EE6', 0.95);
   rimLight.position.set(-6.5, 9.5, -10.5);
   root.add(rimLight);
 
-  // Subtle warm camera-side broadcast fill so wrestler musculature, gear, and faces stay crisp
-  const frontFillLight = new THREE.DirectionalLight('#FFEAD0', 0.72);
+  // Subtle warm camera-side broadcast fill so wrestler musculature, gear, and faces stay defined without washing out
+  const frontFillLight = new THREE.DirectionalLight('#F3DBC0', 0.38);
   frontFillLight.position.set(-3.8, 5.6, 9.2);
   root.add(frontFillLight);
 
@@ -1119,7 +1143,7 @@ export function createArenaWorld(
     suspendedBriefcase.rotation.y = timeSec * 1.4;
 
     promoTableGroup.visible = props.showPromoTable;
-    const targetFlip = props.promoTableFlipped ? -1.42 : 0;
+    const targetFlip = props.promoTableFlipped ? 1.38 : 0;
     promoTableGroup.rotation.x = THREE.MathUtils.damp(
       promoTableGroup.rotation.x,
       targetFlip,
@@ -1128,7 +1152,7 @@ export function createArenaWorld(
     );
     promoTableGroup.position.z = THREE.MathUtils.damp(
       promoTableGroup.position.z,
-      props.promoTableFlipped ? 1.15 : 0.25,
+      props.promoTableFlipped ? -1.35 : 0.25,
       8,
       dt
     );
@@ -1191,8 +1215,8 @@ export function createArenaWorld(
       bp.group.rotation.x = bp.baseRx + Math.sin(timeSec * 0.75 + bp.phase) * 0.09;
       bp.group.rotation.z = bp.baseRz + Math.cos(timeSec * 0.6 + bp.phase) * 0.09;
     }
-    ringBeamMat.opacity = 0.16 + (liveHeat / 100) * 0.09 + (props.pyroActive ? 0.06 : 0);
-    stageBeamMat.opacity = props.pyroActive ? 0.3 : 0.18 + (liveHeat / 100) * 0.07;
+    ringBeamMat.opacity = 0.065 + (liveHeat / 100) * 0.045 + (props.pyroActive ? 0.03 : 0);
+    stageBeamMat.opacity = props.pyroActive ? 0.2 : 0.11 + (liveHeat / 100) * 0.05;
     for (let i = 0; i < stageBeams.length; i++) {
       const sign = i === 0 ? -1 : 1;
       stageBeams[i].rotation.z = sign * (0.28 + Math.sin(timeSec * 1.15 + i) * 0.14);
@@ -1281,11 +1305,11 @@ export function createArenaWorld(
       }
     }
 
-    // Dynamic flare lights & finisher spotlight drama
+    // Dynamic flare lights & finisher spotlight drama (controlled peak so skin/mat never blow out)
     pyroLightEnergy = Math.max(0, pyroLightEnergy - dt * 1.7);
-    pyroLightLeft.intensity = pyroLightEnergy * 52 * (0.85 + Math.sin(timeSec * 31) * 0.15);
-    pyroLightRight.intensity = pyroLightEnergy * 46 * (0.85 + Math.cos(timeSec * 29) * 0.15);
-    const targetRingSpot = finisherSurge ? 96 : stagePyroOn ? 78 : 64;
+    pyroLightLeft.intensity = pyroLightEnergy * 28 * (0.85 + Math.sin(timeSec * 31) * 0.15);
+    pyroLightRight.intensity = pyroLightEnergy * 24 * (0.85 + Math.cos(timeSec * 29) * 0.15);
+    const targetRingSpot = finisherSurge ? 54 : stagePyroOn ? 44 : 38;
     ringSpotLight.intensity = THREE.MathUtils.damp(ringSpotLight.intensity, targetRingSpot, 8, dt);
 
     // Victory confetti shower over center ring
@@ -1429,6 +1453,8 @@ export function createArenaWorld(
     for (const t of texs) t.dispose();
   };
 
+  const getCurrentMatSurfaceY = () => RING_MAT_Y - matCompression;
+
   return {
     root,
     ringMatMesh,
@@ -1448,6 +1474,7 @@ export function createArenaWorld(
     stageSpotLight,
     update,
     updateBranding,
+    getCurrentMatSurfaceY,
     dispose,
   };
 }

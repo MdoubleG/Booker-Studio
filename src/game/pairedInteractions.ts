@@ -24,6 +24,7 @@ export interface PairedSequenceInput {
   beatId: number;
   attackerStyle: WrestlingStyle;
   defenderStyle: WrestlingStyle;
+  attackerFinisherName?: string;
 }
 
 export interface PairedSequenceResult {
@@ -222,8 +223,10 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
       };
     }
 
-    // 0.52..0.78: Pin cover attempt!
+    // 0.52..0.78: Pin cover attempt with progressive 1... 2... ref count!
     if (loop < 0.78) {
+      const pinP = (loop - 0.52) / 0.26;
+      const pinCountBeat = pinP < 0.48 ? 1 : 2;
       const aPos: Vec3Tuple = { x: -0.22, y: RING_MAT_Y, z: 0.08 };
       const dPos: Vec3Tuple = { x: 0.28, y: RING_MAT_Y, z: 0.08 };
       return {
@@ -234,15 +237,15 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
         defenderYaw: -Math.PI * 0.5,
         attackerPose: 'pin_cover',
         defenderPose: 'mat_sell',
-        spotLabel: 'COVER! ONE... TWO...!',
+        spotLabel: pinCountBeat === 1 ? 'COVER! ONE!!' : 'TWO!! SO CLOSE!!',
         autoCamera: 'ringside',
-        fovPulse: 3,
-        motionPatch: {},
+        fovPulse: pinCountBeat === 2 ? 4 : 3,
+        motionPatch: { pinCountBeat },
         isReversal: false,
       };
     }
 
-    // 0.78..1.00: Dramatic shoulder-up kickout!
+    // 0.78..1.00: Dramatic shoulder-up kickout at 2.9!
     const p = smoothstep((loop - 0.78) / 0.22);
     const aPos: Vec3Tuple = { x: lerp(-0.22, -0.95, p), y: RING_MAT_Y, z: 0.1 };
     const dPos: Vec3Tuple = { x: 0.42, y: RING_MAT_Y, z: 0.08 };
@@ -254,10 +257,10 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
       defenderYaw: -Math.PI * 0.5,
       attackerPose: p < 0.55 ? 'stagger_hit' : 'ready_stance',
       defenderPose: 'kickout',
-      spotLabel: 'SHOULDER UP AT TWO!',
+      spotLabel: 'KICKOUT AT 2.9!!',
       autoCamera: 'hard_cam',
       fovPulse: 4,
-      motionPatch: { matRecoil: 0.25 },
+      motionPatch: { matRecoil: 0.28, pinCountBeat: 0, isNearFallKickout: true },
       isReversal: false,
     };
   }
@@ -562,35 +565,36 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
   }
 
   if (kind === 'finisher_nearfall_drama') {
-    // 0.00..0.28: Predator stalking while opponent rises staggered
-    if (loop < 0.28) {
-      const p = smoothstep(loop / 0.28);
-      const aPos: Vec3Tuple = { x: lerp(-1.25, -0.58, p), y: RING_MAT_Y, z: -0.12 };
-      const dPos: Vec3Tuple = { x: lerp(0.92, 0.36, p), y: RING_MAT_Y, z: 0.06 };
+    const finLabel = (input.attackerFinisherName || 'SIGNATURE FINISHER').toUpperCase();
+    // 0.00..0.26: Predator stalking & calling the signature finisher while opponent rises staggered
+    if (loop < 0.26) {
+      const p = smoothstep(loop / 0.26);
+      const aPos: Vec3Tuple = { x: lerp(-1.35, -0.62, p), y: RING_MAT_Y, z: -0.1 };
+      const dPos: Vec3Tuple = { x: lerp(0.95, 0.36, p), y: RING_MAT_Y, z: 0.06 };
       return {
         phase: 'approach',
         attackerPos: aPos,
         defenderPos: dPos,
         attackerYaw: faceYaw(aPos, dPos),
         defenderYaw: faceYaw(dPos, aPos),
-        attackerPose: 'strike_windup',
-        defenderPose: p < 0.45 ? 'kickout' : 'stagger_hit',
-        spotLabel: 'STALKING FOR THE SIGNATURE MOVE!',
+        attackerPose: p < 0.45 ? 'taunt' : 'strike_windup',
+        defenderPose: p < 0.42 ? 'kickout' : 'stagger_hit',
+        spotLabel: `SETTING UP ${finLabel}!`,
         autoCamera: 'ringside',
-        fovPulse: 3,
+        fovPulse: 4,
         motionPatch: {},
         isReversal: false,
       };
     }
 
-    // 0.28..0.52: Signature strike / slam impact!
+    // 0.26..0.52: Signature Finisher Impact with hitstop slow-mo & dramatic callout!
     if (loop < 0.52) {
-      const p = smoothstep((loop - 0.28) / 0.24);
-      const hit = p > 0.55;
-      const aPos: Vec3Tuple = { x: lerp(-0.58, -0.14, p), y: RING_MAT_Y, z: 0 };
+      const p = smoothstep((loop - 0.26) / 0.26);
+      const hit = p > 0.52;
+      const aPos: Vec3Tuple = { x: lerp(-0.62, -0.12, p), y: RING_MAT_Y, z: 0 };
       const dPos: Vec3Tuple = {
-        x: lerp(0.36, 0.92, p),
-        y: RING_MAT_Y + (hit ? Math.sin(((p - 0.55) / 0.45) * Math.PI) * 0.62 : 0),
+        x: lerp(0.36, 0.96, p),
+        y: RING_MAT_Y + (hit ? Math.sin(((p - 0.52) / 0.48) * Math.PI) * 0.72 : 0),
         z: 0.06,
       };
       const movePose =
@@ -598,7 +602,9 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
           ? 'spear_lunge'
           : input.attackerStyle === 'High Flyer' || input.attackerStyle === 'Striker'
             ? 'superkick'
-            : 'clothesline';
+            : input.attackerStyle === 'Technician'
+              ? 'suplex_slam'
+              : 'clothesline';
       return {
         phase: hit ? 'impact' : 'execute',
         attackerPos: aPos,
@@ -607,23 +613,28 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
         defenderYaw: -Math.PI * 0.5,
         attackerPose: movePose,
         defenderPose: hit ? 'mat_sell' : 'stagger_hit',
-        spotLabel: hit ? 'SIGNATURE IMPACT! COULD THIS BE IT?!' : 'LOADING UP THE BIG SHOT!',
+        spotLabel: hit ? `${finLabel} CONNECTS!!` : `GOING FOR ${finLabel}!`,
         autoCamera: 'corner',
-        fovPulse: hit ? 7 : 3,
+        fovPulse: hit ? 8 : 4,
         motionPatch: hit
           ? {
-              matRecoil: 0.92,
-              slowMoFactor: 0.46,
-              impactPoint: { x: dPos.x, y: RING_MAT_Y + 0.5, z: dPos.z },
+              matRecoil: 0.95,
+              slowMoFactor: 0.42,
+              impactPoint: { x: dPos.x, y: RING_MAT_Y + 0.55, z: dPos.z },
               impactPulseKey: beatId * 10 + 13,
+              finisherActive: true,
+              finisherMoveName: input.attackerFinisherName ?? 'Signature Finisher',
+              flashBurst: 0.75,
             }
           : {},
         isReversal: false,
       };
     }
 
-    // 0.52..0.80: Urgent pin cover (near-fall!)
-    if (loop < 0.8) {
+    // 0.52..0.82: Urgent pin cover with progressive 1... 2... near-fall tension!
+    if (loop < 0.82) {
+      const pinP = (loop - 0.52) / 0.3;
+      const pinCountBeat = pinP < 0.45 ? 1 : 2;
       const aPos: Vec3Tuple = { x: 0.28, y: RING_MAT_Y, z: 0.1 };
       const dPos: Vec3Tuple = { x: 0.86, y: RING_MAT_Y, z: 0.06 };
       return {
@@ -634,17 +645,17 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
         defenderYaw: -Math.PI * 0.5,
         attackerPose: 'pin_cover',
         defenderPose: 'mat_sell',
-        spotLabel: 'HOOKS THE LEG! ONE... TWO... THR—',
+        spotLabel: pinCountBeat === 1 ? 'HOOKS THE LEG! ONE!!' : 'TWO!! TWO AND A HALF!!',
         autoCamera: 'ringside',
-        fovPulse: 5,
-        motionPatch: {},
+        fovPulse: pinCountBeat === 2 ? 6 : 4,
+        motionPatch: { pinCountBeat },
         isReversal: false,
       };
     }
 
-    // 0.80..1.00: Dramatic 2.9 kickout!
-    const p = smoothstep((loop - 0.8) / 0.2);
-    const aPos: Vec3Tuple = { x: lerp(0.28, -0.78, p), y: RING_MAT_Y, z: -0.14 };
+    // 0.82..1.00: Explosive 2.9 kickout eruption!
+    const p = smoothstep((loop - 0.82) / 0.18);
+    const aPos: Vec3Tuple = { x: lerp(0.28, -0.82, p), y: RING_MAT_Y, z: -0.14 };
     const dPos: Vec3Tuple = { x: 0.92, y: RING_MAT_Y, z: 0.08 };
     return {
       phase: 'follow_through',
@@ -652,12 +663,12 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
       defenderPos: dPos,
       attackerYaw: faceYaw(aPos, dPos),
       defenderYaw: faceYaw(dPos, aPos),
-      attackerPose: p < 0.5 ? 'stagger_hit' : 'ready_stance',
+      attackerPose: p < 0.55 ? 'stagger_hit' : 'ready_stance',
       defenderPose: 'kickout',
-      spotLabel: 'KICKOUT AT TWO-AND-A-HALF! THIS PLACE IS ELECTRIC!',
+      spotLabel: 'KICKOUT AT 2.9!! THIS PLACE IS ELECTRIC!',
       autoCamera: 'hard_cam',
       fovPulse: 5,
-      motionPatch: { matRecoil: 0.3 },
+      motionPatch: { matRecoil: 0.32, pinCountBeat: 0, isNearFallKickout: true },
       isReversal: true,
     };
   }

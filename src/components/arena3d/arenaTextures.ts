@@ -86,18 +86,19 @@ export function createRingMatTexture(
   ctx.fillStyle = palette.matHex;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle woven canvas texture streaks
+  // Subtle woven canvas texture streaks for natural matte contrast
   ctx.fillStyle =
-    palette.promotionId === 'aew' ? 'rgba(255,255,255,0.032)' : 'rgba(15,23,42,0.035)';
+    palette.promotionId === 'aew' ? 'rgba(255,255,255,0.036)' : 'rgba(15,23,42,0.055)';
   for (let i = 0; i < size; i += 8) {
     ctx.fillRect(0, i, size, 2);
     ctx.fillRect(i, 0, 2, size);
   }
 
-  // Soft perimeter mat shading near turnbuckles
-  const rad = ctx.createRadialGradient(size / 2, size / 2, size * 0.16, size / 2, size / 2, size * 0.72);
-  rad.addColorStop(0, 'rgba(255,255,255,0.06)');
-  rad.addColorStop(1, 'rgba(0,0,0,0.28)');
+  // Soft perimeter mat shading near turnbuckles (prevents spotlight blowout)
+  const rad = ctx.createRadialGradient(size / 2, size / 2, size * 0.14, size / 2, size / 2, size * 0.72);
+  rad.addColorStop(0, 'rgba(255,255,255,0.02)');
+  rad.addColorStop(0.65, 'rgba(15,23,42,0.08)');
+  rad.addColorStop(1, 'rgba(0,0,0,0.36)');
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
@@ -106,7 +107,7 @@ export function createRingMatTexture(
   ctx.lineWidth = 18;
   ctx.strokeRect(48, 48, size - 96, size - 96);
 
-  ctx.strokeStyle = palette.promotionId === 'aew' ? 'rgba(212,164,62,0.38)' : 'rgba(255,255,255,0.32)';
+  ctx.strokeStyle = palette.promotionId === 'aew' ? 'rgba(212,164,62,0.38)' : 'rgba(15,23,42,0.22)';
   ctx.lineWidth = 4;
   ctx.strokeRect(72, 72, size - 144, size - 144);
 
@@ -119,7 +120,7 @@ export function createRingMatTexture(
   ]) {
     ctx.beginPath();
     ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
     ctx.fill();
   }
 
@@ -128,7 +129,7 @@ export function createRingMatTexture(
   ctx.translate(size / 2, size / 2);
   ctx.beginPath();
   ctx.arc(0, 0, 178, 0, Math.PI * 2);
-  ctx.fillStyle = palette.promotionId === 'aew' ? 'rgba(12,15,22,0.9)' : 'rgba(15,20,30,0.13)';
+  ctx.fillStyle = palette.promotionId === 'aew' ? 'rgba(12,15,22,0.9)' : 'rgba(15,20,30,0.16)';
   ctx.fill();
   ctx.lineWidth = 9;
   ctx.strokeStyle = palette.primaryHex;
@@ -158,6 +159,43 @@ export function createRingMatTexture(
     ctx.fillText(sponsorDeal.brandName.toUpperCase(), 0, 38);
   }
   ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createWoodTableTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#5B3A24';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle wood grain & plank seams so tables read as physical props rather than flat brown blocks
+  for (let y = 0; y < h; y += 4) {
+    const tone = ((y * 13) % 18) - 9;
+    ctx.fillStyle = `rgb(${88 + tone}, ${56 + Math.round(tone * 0.7)}, ${34 + Math.round(tone * 0.5)})`;
+    ctx.fillRect(0, y, w, 3);
+  }
+  ctx.strokeStyle = 'rgba(20, 12, 8, 0.45)';
+  ctx.lineWidth = 3;
+  for (let p = 64; p < h; p += 64) {
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(w, p);
+    ctx.stroke();
+  }
+  // Steel edge trim border
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, w - 10, h - 10);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

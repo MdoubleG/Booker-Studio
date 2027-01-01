@@ -2,10 +2,12 @@ import {
   Alignment,
   BookedSegment,
   Championship,
+  ContenderShot,
   CustomMatchType,
   FinishType,
   GameSettings,
   GameState,
+  GmActionId,
   InboxMessage,
   IndustryHeadline,
   MatchType,
@@ -16,13 +18,17 @@ import {
   RatingFactor,
   RivalPromotion,
   RoadAgentFocus,
+  RoadToPleSummary,
   SegmentResult,
+  ShowCalendarEntry,
   ShowResult,
   Storyline,
   StorylineArchetype,
+  StorylineTwistType,
   TacticalCallId,
   ValidationIssue,
   Wrestler,
+  WrestlerMatchLogEntry,
   WrestlingStyle,
 } from './types';
 import {
@@ -47,8 +53,12 @@ import {
 } from './rating';
 import { PROMO_TYPE_META, STORYLINE_TEMPLATES } from './catalog';
 import {
+  checkBlowoffEligibility,
   computeDynamicRivalryStart,
   getPairHistory,
+  getStorylineStatus,
+  hasDirectFeudFaceoff,
+  isWorldChampionship,
   recordSegmentHistory,
 } from './history';
 import { updateFactionRecords } from './factions';
@@ -59,6 +69,13 @@ import {
   evaluateWeeklyDeals,
   updateCrowdReactionsAfterShow,
 } from './deals';
+
+export {
+  checkBlowoffEligibility,
+  getStorylineStatus,
+  hasDirectFeudFaceoff,
+  isWorldChampionship,
+};
 
 export const SAVE_VERSION = 1;
 
@@ -121,7 +138,159 @@ export function createInitialState(promotionId: PromotionId): GameState {
     tvDeal: deals.tvDeal,
     sponsorDeal: deals.sponsorDeal,
     briefcases: createInitialBriefcases(promotionId),
+    contenderShots: [],
+    pleProductionBoost: false,
+    pleHypeBonus: 0,
     lastSavedAt: new Date().toISOString(),
+  };
+}
+
+export const GM_BACKSTAGE_ACTIONS: {
+  id: GmActionId;
+  label: string;
+  cost: number;
+  summary: string;
+}[] = [
+  {
+    id: 'recovery_day',
+    label: 'Locker Room Recovery Day',
+    cost: 22000,
+    summary: '+9% condition & +5 morale for all healthy talent',
+  },
+  {
+    id: 'ple_media_blitz',
+    label: 'PLE Media Blitz',
+    cost: 35000,
+    summary: '+7 heat to top 2 feuds & +8% upcoming PLE gate/buyrate',
+  },
+  {
+    id: 'ple_pyro_upgrade',
+    label: 'PLE Stage & Pyro Upgrade',
+    cost: 48000,
+    summary: '+14% next PLE gate/buyrate & extra prestige on 3.5★+ PLE',
+  },
+];
+
+export function getRoadToPleSummary(state: GameState): RoadToPleSummary {
+  const nextPle = state.calendar.find((c) => !c.completed && c.tier === 'ppv') ?? null;
+  const weeksUntil = nextPle ? Math.max(0, nextPle.week - state.week) : 0;
+  const hotFeudsReady = state.storylines.filter(
+    (s) => s.active && (s.heat >= 68 || s.segmentsRun >= 2)
+  ).length;
+  const activeContenderShots = (state.contenderShots ?? []).length;
+  const productionBoostActive = Boolean(state.pleProductionBoost);
+  const hypeBonusPct = clamp(state.pleHypeBonus ?? 0, 0, 24);
+  const projectedGateBonusPct = Math.round(
+    Math.min(2, hotFeudsReady) * 7 +
+      Math.min(3, Math.max(1, activeContenderShots)) * 6 +
+      hypeBonusPct +
+      (productionBoostActive ? 14 : 0)
+  );
+  const readinessScore = clamp(
+    Math.round(
+      34 +
+        Math.min(3, hotFeudsReady) * 14 +
+        Math.min(2, activeContenderShots) * 8 +
+        (productionBoostActive ? 12 : 0) +
+        Math.round(hypeBonusPct * 0.6)
+    ),
+    20,
+    100
+  );
+  return {
+    nextPle,
+    weeksUntil,
+    readinessScore,
+    hotFeudsReady,
+    activeContenderShots,
+    productionBoostActive,
+    hypeBonusPct,
+    projectedGateBonusPct,
+  };
+}
+
+export function performGmBackstageAction(
+  state: GameState,
+  actionId: GmActionId
+): { ok: boolean; message: string; state: GameState } {
+  if (state.gmActionsUsedWeek === state.week) {
+    return {
+      ok: false,
+      message: 'Front Office action already executed this week. Next action unlocks after the broadcast.',
+      state,
+    };
+  }
+  const meta = GM_BACKSTAGE_ACTIONS.find((a) => a.id === actionId);
+  if (!meta) return { ok: false, message: 'Unknown Front Office action.', state };
+  if (actionId === 'ple_pyro_upgrade' && state.pleProductionBoost) {
+    return { ok: false, message: 'PLE Stage & Pyro Upgrade is already locked in for the next PLE.', state };
+  }
+  if (state.balance < meta.cost) {
+    return {
+      ok: false,
+      message: `Insufficient treasury for ${meta.label} ($${meta.cost.toLocaleString()} required).`,
+      state,
+    };
+  }
+
+  const nextBalance = state.balance - meta.cost;
+  let roster = state.roster.map((w) => ({ ...w }));
+  let storylines = state.storylines.map((s) => ({ ...s }));
+  let pleProductionBoost = Boolean(state.pleProductionBoost);
+  let pleHypeBonus = state.pleHypeBonus ?? 0;
+  let message = `${meta.label} executed.`;
+
+  if (actionId === 'recovery_day') {
+    roster = roster.map((w) =>
+      w.injury
+        ? w
+        : {
+            ...w,
+            condition: clamp(w.condition + 9, 20, 100),
+            morale: clamp(w.morale + 5, 1, 100),
+          }
+    );
+    message = `Locker Room Recovery Day complete (+9% condition, +5 morale roster-wide).`;
+  } else if (actionId === 'ple_media_blitz') {
+    const activeIds = storylines
+      .filter((s) => s.active)
+      .sort((a, b) => b.heat - a.heat)
+      .slice(0, 2)
+      .map((s) => s.id);
+    storylines = storylines.map((s) =>
+      activeIds.includes(s.id) ? { ...s, heat: clamp(s.heat + 7, 10, 100) } : s
+    );
+    pleHypeBonus = clamp(pleHypeBonus + 8, 0, 24);
+    message = `PLE Media Blitz live! Top feuds heated +7 and next PLE hype bonus is now +${pleHypeBonus}%.`;
+  } else if (actionId === 'ple_pyro_upgrade') {
+    pleProductionBoost = true;
+    message = `PLE Stage & Pyro Upgrade booked! Next PLE earns +14% gate/buyrate and extra prestige.`;
+  }
+
+  return {
+    ok: true,
+    message,
+    state: {
+      ...state,
+      balance: nextBalance,
+      roster,
+      storylines,
+      gmActionsUsedWeek: state.week,
+      pleProductionBoost,
+      pleHypeBonus,
+      ledger: [
+        {
+          week: state.week,
+          label: `GM Action: ${meta.label}`,
+          revenue: 0,
+          expense: meta.cost,
+          net: -meta.cost,
+          balanceAfter: nextBalance,
+        },
+        ...state.ledger,
+      ].slice(0, 30),
+      lastSavedAt: new Date().toISOString(),
+    },
   };
 }
 
@@ -246,6 +415,45 @@ export function validateCard(card: BookedSegment[], state: GameState): Validatio
           });
         }
       }
+      if (champ && show.tier === 'tv') {
+        if (isWorldChampionship(champ)) {
+          issues.push({
+            level: 'error',
+            segmentId: seg.id,
+            message: `${champ.name} is a World Championship and can only be defended on PLE / PPV events.`,
+          });
+        } else if (!seg.isMainEvent) {
+          issues.push({
+            level: 'warning',
+            segmentId: seg.id,
+            message: `${champ.name} defense is outside the Main Event — place weekly TV title matches in the Main Event slot.`,
+          });
+        }
+      }
+    }
+
+    if (seg.isBlowoff) {
+      const story = state.storylines.find((s) => s.id === seg.storylineId) ?? null;
+      const check = checkBlowoffEligibility(seg, story, state.roster);
+      if (!check.eligible) {
+        issues.push({
+          level: 'error',
+          segmentId: seg.id,
+          message: check.reason ?? `"${seg.title}" is not a valid direct feud blowoff.`,
+        });
+      }
+    }
+  }
+
+  // Enforce weekly TV limit: at most 1 title defense per regular TV broadcast
+  if (show.tier === 'tv') {
+    const tvTitleMatches = card.filter((s) => s.type === 'match' && Boolean(s.championshipId));
+    if (tvTitleMatches.length > 1) {
+      issues.push({
+        level: 'error',
+        segmentId: tvTitleMatches[1].id,
+        message: `Weekly TV is limited to 1 championship match per show (${tvTitleMatches.length} booked). Save multi-title cards for PLEs.`,
+      });
     }
   }
 
@@ -255,7 +463,7 @@ export function validateCard(card: BookedSegment[], state: GameState): Validatio
 function isStalePair(state: GameState, idA: string, idB: string): boolean {
   const entry = getPairHistory(state.pairHistory, idA, idB);
   if (!entry || entry.matches === 0) return false;
-  return state.week - entry.lastMatchWeek <= 4;
+  return state.week - entry.lastMatchWeek <= 6;
 }
 
 export function autoBookShow(state: GameState): BookedSegment[] {
@@ -382,6 +590,7 @@ export function autoBookShow(state: GameState): BookedSegment[] {
   // 3. Reserve Main Event participants FIRST so midcard never steals them
   let mainEvent: BookedSegment | null = null;
   const worldTitle = state.championships.find((c) => c.division === 'world');
+  const secondaryTitle = state.championships.find((c) => c.division === 'secondary');
 
   if (blowoffStory && blowoffStory.participantIds.length >= 2) {
     // PPV blowoff — direct payoff clash (same division enforced)
@@ -391,12 +600,14 @@ export function autoBookShow(state: GameState): BookedSegment[] {
       .slice(0, 2);
     if (pair.length === 2 && (pair[0].gender ?? 'male') === (pair[1].gender ?? 'male')) {
       pair.forEach((w) => usedInMatch.add(w.id));
-      const titleMatch = worldTitle && pair.some((w) => worldTitle.holderIds.includes(w.id));
+      const titleMatch =
+        show.tier === 'ppv' && worldTitle && pair.some((w) => worldTitle.holderIds.includes(w.id));
       const stipPool: MatchType[] = ['steel_cage', 'last_man_standing', 'ladder', 'two_out_of_three'];
+      const blowoffQualified = blowoffStory.heat >= 75 && blowoffStory.segmentsRun >= 2;
       mainEvent = {
         id: `auto_main_${state.week}`,
         type: 'match',
-        title: `Main Event: ${pair[0].name} vs. ${pair[1].name}`,
+        title: `${blowoffQualified ? 'Blowoff Main Event' : 'Main Event'}: ${pair[0].name} vs. ${pair[1].name}`,
         participantIds: [pair[0].id, pair[1].id],
         matchType: stipPool[state.week % stipPool.length],
         championshipId: titleMatch && worldTitle ? worldTitle.id : null,
@@ -406,6 +617,7 @@ export function autoBookShow(state: GameState): BookedSegment[] {
         roadAgentFocus: 'workrate',
         plannedMinutes: 26,
         isMainEvent: true,
+        isBlowoff: blowoffQualified,
       };
     }
   } else if (mainStory && mainStory.participantIds.length >= 2) {
@@ -484,13 +696,25 @@ export function autoBookShow(state: GameState): BookedSegment[] {
     const opp = pickFreshOpponent(lead, healthy);
     if (opp) {
       usedInMatch.add(opp.id);
+      const tvMidTitle =
+        show.tier === 'tv' &&
+        secondaryTitle &&
+        (secondaryTitle.holderIds.includes(lead.id) || secondaryTitle.holderIds.includes(opp.id))
+          ? secondaryTitle.id
+          : null;
+      const ppvWorldTitle =
+        show.tier === 'ppv' &&
+        worldTitle &&
+        (worldTitle.holderIds.includes(lead.id) || worldTitle.holderIds.includes(opp.id))
+          ? worldTitle.id
+          : null;
       mainEvent = {
         id: `auto_main_${state.week}`,
         type: 'match',
         title: `Main Event: ${lead.name} vs. ${opp.name}`,
         participantIds: [lead.id, opp.id],
         matchType: show.tier === 'ppv' ? 'steel_cage' : 'singles',
-        championshipId: worldTitle && worldTitle.holderIds.includes(lead.id) && show.tier === 'ppv' ? worldTitle.id : null,
+        championshipId: ppvWorldTitle ?? tvMidTitle,
         storylineId: null,
         winnerIds: [lead.id],
         finish: 'clean_pin',
@@ -499,6 +723,18 @@ export function autoBookShow(state: GameState): BookedSegment[] {
         isMainEvent: true,
       };
     }
+  }
+
+  // On weekly TV, if Main Event involves the secondary champion (1v1), feature that 1 title defense cleanly
+  if (
+    show.tier === 'tv' &&
+    mainEvent &&
+    !mainEvent.championshipId &&
+    mainEvent.participantIds.length === 2 &&
+    secondaryTitle &&
+    mainEvent.participantIds.some((id) => secondaryTitle.holderIds.includes(id))
+  ) {
+    mainEvent.championshipId = secondaryTitle.id;
   }
 
   // 4. Storyline-focused undercard matches (advances active feuds via tune-ups + guarantees a Women's bout)
@@ -814,11 +1050,17 @@ export function randomizeSegment(
         ? `${titlePrefix}${participants[0].name} & ${participants[1].name} vs. ${participants[2].name} & ${participants[3].name}`
         : `${titlePrefix}${participants.map((p) => p.name).join(' vs. ')}`;
 
+    const show = getCurrentShow(state);
+    const otherTvTitleExists =
+      show.tier === 'tv' &&
+      state.currentCard.some((s) => s.id !== segmentId && s.type === 'match' && Boolean(s.championshipId));
+
     const matchedTitle = state.championships.find(
       (c) =>
         c.division !== 'tag' &&
         participants.length === 2 &&
         participants.some((p) => c.holderIds.includes(p.id)) &&
+        (show.tier === 'ppv' || (!isWorldChampionship(c) && !otherTvTitleExists && target.isMainEvent)) &&
         rng() < 0.28
     );
 
@@ -830,6 +1072,7 @@ export function randomizeSegment(
       customMatchTypeId: pickedOpt.customId,
       championshipId: matchedTitle?.id ?? null,
       storylineId: null,
+      isBlowoff: false,
       winnerIds,
       finish,
       roadAgentFocus: focus,
@@ -883,6 +1126,8 @@ export function previewSegmentResult(
       currentWeek: state.week,
       customMatchTypes: state.customMatchTypes,
       factions: state.factions,
+      contenderShots: state.contenderShots,
+      pleHypeBonus: state.pleHypeBonus,
     }
   );
 }
@@ -902,6 +1147,9 @@ export function applyShowResults(
     attributes: { ...w.attributes },
     injury: w.injury ? { ...w.injury } : null,
     recentRatings: [...w.recentRatings],
+    matchLog: [...(w.matchLog ?? [])],
+    bestMatchRating: w.bestMatchRating ?? (w.recentRatings.length > 0 ? Math.max(...w.recentRatings) : 0),
+    consecutiveMatchWeeks: w.consecutiveMatchWeeks ?? 0,
   }));
 
   let championships: Championship[] = state.championships.map((c) => ({
@@ -913,6 +1161,7 @@ export function applyShowResults(
   let storylines: Storyline[] = state.storylines.map((s) => ({
     ...s,
     participantIds: [...s.participantIds],
+    dominance: { ...(s.dominance ?? {}) },
   }));
 
   let pairHistory = { ...(state.pairHistory ?? createInitialPairHistory(state.promotionId)) };
@@ -921,8 +1170,11 @@ export function applyShowResults(
     memberIds: [...f.memberIds],
   }));
   let briefcases = (state.briefcases ?? createInitialBriefcases(state.promotionId)).map((b) => ({ ...b }));
+  let contenderShots: ContenderShot[] = (state.contenderShots ?? []).map((s) => ({ ...s }));
   const appearedIds = new Set<string>();
+  const wrestledMatchIds = new Set<string>();
   const touchedStoryIds = new Set<string>();
+  const blownOffStoryIds = new Set<string>();
   const newsBullets: string[] = [];
   const finalSegments: SegmentResult[] = [];
   const newInbox: InboxMessage[] = [];
@@ -953,6 +1205,7 @@ export function applyShowResults(
       }
 
       if (res.type === 'match') {
+        wrestledMatchIds.add(w.id);
         const isWinner = res.winnerIds.includes(w.id);
         const matchMeta = resolveMatchMeta(res, state.customMatchTypes);
         const callFatigue = res.tacticalCallsUsed.includes('call_high_spot') ? 4 : 0;
@@ -962,10 +1215,33 @@ export function applyShowResults(
         );
         w.condition = clamp(w.condition - Math.max(3, fatigueLoss), 22, 100);
 
+        // Record detailed career match log & career peak star rating
+        const oppNames = participants
+          .filter((p) => p.id !== w.id)
+          .map((p) => p.name)
+          .join(', ');
+        const titleName = res.championshipId
+          ? championships.find((c) => c.id === res.championshipId)?.name
+          : undefined;
+        const logEntry: WrestlerMatchLogEntry = {
+          week: state.week,
+          showName: show.name,
+          tier: show.tier,
+          opponentNames: oppNames || 'Opponent',
+          matchType: res.matchType,
+          rating: res.rating,
+          outcome: isWinner ? 'win' : 'loss',
+          ...(titleName ? { titleName } : {}),
+          ...(res.isMainEvent ? { isMainEvent: true } : {}),
+          ...(res.isBlowoff ? { isBlowoff: true } : {}),
+        };
+        w.matchLog = [logEntry, ...(w.matchLog ?? [])].slice(0, 20);
+        w.bestMatchRating = Math.max(w.bestMatchRating ?? 0, res.rating);
+
         if (isWinner) {
           w.wins += 1;
           w.winStreak += 1;
-          w.momentum = clamp(w.momentum + (show.tier === 'ppv' ? 8 : 5), 1, 100);
+          w.momentum = clamp(w.momentum + (show.tier === 'ppv' ? 8 : 5) + (res.isBlowoff ? 4 : 0), 1, 100);
           w.morale = clamp(w.morale + 3, 1, 100);
         } else {
           w.losses += 1;
@@ -1083,7 +1359,64 @@ export function applyShowResults(
       }
     }
 
-    // Storyline heat update (harder to climb; dud segments lose heat)
+    // Consume #1 Contender Shot when cashed in during a title match
+    if (res.type === 'match' && res.championshipId) {
+      const consumed = contenderShots.filter(
+        (shot) =>
+          shot.championshipId === res.championshipId &&
+          res.participantIds.includes(shot.wrestlerId)
+      );
+      if (consumed.length > 0) {
+        const consumedIds = new Set(consumed.map((c) => c.id));
+        contenderShots = contenderShots.filter((s) => !consumedIds.has(s.id));
+        const challengerName =
+          roster.find((w) => w.id === consumed[0].wrestlerId)?.name ?? 'Contender';
+        const beltName =
+          championships.find((c) => c.id === res.championshipId)?.name ?? 'Championship';
+        newsBullets.push(`${challengerName} cashed in their #1 Contender Shot for the ${beltName}.`);
+      }
+    }
+
+    // Grant #1 Contender Shot for designated #1 Contender bouts or non-title Battle Royals
+    if (
+      res.type === 'match' &&
+      !res.championshipId &&
+      res.winnerIds.length > 0 &&
+      (res.isContenderMatch || res.matchType === 'battle_royal')
+    ) {
+      const winner = roster.find((w) => w.id === res.winnerIds[0]);
+      if (winner) {
+        const targetBelt =
+          championships.find((c) => c.id === res.contenderChampionshipId) ??
+          championships.find((c) =>
+            winner.gender === 'female' ? c.division === 'women' : c.division === 'world'
+          ) ??
+          championships[0];
+        if (targetBelt && !targetBelt.holderIds.includes(winner.id)) {
+          // Replace any older shot for the same wrestler + title
+          contenderShots = contenderShots.filter(
+            (s) => !(s.wrestlerId === winner.id && s.championshipId === targetBelt.id)
+          );
+          const sourceLabel =
+            res.matchType === 'battle_royal'
+              ? `${show.name} Battle Royal Winner`
+              : `${show.name} #1 Contender`;
+          contenderShots.push({
+            id: `shot_${state.week}_${winner.id}_${targetBelt.id}`,
+            wrestlerId: winner.id,
+            championshipId: targetBelt.id,
+            earnedWeek: state.week,
+            sourceLabel,
+            expiresWeek: state.week + 16,
+          });
+          newsBullets.push(
+            `${winner.name} earned a #1 Contender Title Shot for the ${targetBelt.name}!`
+          );
+        }
+      }
+    }
+
+    // Storyline heat, dominance tally & direct-faceoff blowoff progression
     if (res.storylineId) {
       const story = storylines.find((s) => s.id === res.storylineId && s.active);
       if (story) {
@@ -1100,6 +1433,32 @@ export function applyShowResults(
         story.heat = clamp(story.heat + clamp(rawDelta, -5, 10), 10, 100);
         if (story.heat >= 82) story.intensity = 3;
         else if (story.heat >= 60) story.intensity = 2;
+
+        // Track rivalry dominance score across linked matches & promos
+        const dom = { ...(story.dominance ?? {}) };
+        for (const wid of res.winnerIds) {
+          if (story.participantIds.includes(wid)) {
+            dom[wid] = (dom[wid] ?? 0) + (res.type === 'match' ? 2 : 1);
+          }
+        }
+        story.dominance = dom;
+
+        // Direct blowoff payoff (does NOT force auto-archive — player can archive or keep running!)
+        const isValidatedBlowoff =
+          res.type === 'match' &&
+          hasDirectFeudFaceoff(res.participantIds, story) &&
+          (Boolean(res.isBlowoff) || (show.tier === 'ppv' && story.heat >= 75 && story.segmentsRun >= 3));
+        if (isValidatedBlowoff) {
+          blownOffStoryIds.add(story.id);
+          story.blowoffCompletedWeek = state.week;
+          story.staleness = 0;
+          story.weeksAtPeak = 0;
+          const winnerName =
+            roster.find((w) => w.id === res.winnerIds[0])?.name ?? 'The victor';
+          newsBullets.push(
+            `FEUD BLOWOFF: ${winnerName} triumphed in "${story.title}" (${res.rating.toFixed(2)}★). Archive or extend the saga from Storylines.`
+          );
+        }
       }
     }
 
@@ -1123,19 +1482,51 @@ export function applyShowResults(
     finalSegments.push(segCopy);
   }
 
-  // Neglect heat decay on active storylines left off tonight's broadcast
+  // Storyline neglect decay, 100-heat peak longevity tracking & staleness backlash
   for (const s of storylines) {
-    if (s.active && !touchedStoryIds.has(s.id)) {
+    if (!s.active) continue;
+    if (!touchedStoryIds.has(s.id)) {
       s.heat = clamp(s.heat - 3, 12, 100);
+    }
+    if (blownOffStoryIds.has(s.id)) continue;
+
+    if (s.heat >= 95) {
+      s.weeksAtPeak = (s.weeksAtPeak ?? 0) + 1;
+    } else if (s.heat < 80) {
+      s.weeksAtPeak = 0;
+    }
+
+    let staleGain = 0;
+    if ((s.weeksAtPeak ?? 0) >= 3) staleGain += 22;
+    if (state.week > s.targetBlowoffWeek + 1) staleGain += 18;
+    if (s.segmentsRun >= 9) staleGain += 15;
+    if (s.blowoffCompletedWeek !== undefined && state.week > s.blowoffCompletedWeek + 1) {
+      staleGain += 20;
+    }
+
+    if (staleGain > 0) {
+      s.staleness = clamp((s.staleness ?? 0) + staleGain, 0, 100);
+      if (s.staleness >= 40) {
+        const bleed = s.staleness >= 75 ? 7 : 4;
+        s.heat = clamp(s.heat - bleed, 20, 100);
+        newsBullets.push(
+          `FEUD FATIGUE: Fans are growing tired of "${s.title}" dragging on — book a blowoff or trigger a Creative Twist.`
+        );
+      }
     }
   }
 
   // Organic crowd reaction drift based on match outcomes & presentation
   roster = updateCrowdReactionsAfterShow(roster, finalSegments);
 
-  // Recovery, aging fatigue, contract countdown for entire roster
+  // Recovery, TV overexposure streak, aging fatigue, contract countdown for entire roster
   for (const w of roster) {
     w.contract.weeksRemaining = Math.max(0, w.contract.weeksRemaining - 1);
+    if (wrestledMatchIds.has(w.id)) {
+      w.consecutiveMatchWeeks = (w.consecutiveMatchWeeks ?? 0) + 1;
+    } else {
+      w.consecutiveMatchWeeks = 0;
+    }
     if (w.injury) {
       w.injury.weeksRemaining -= 1;
       if (w.injury.weeksRemaining <= 0) {
@@ -1228,6 +1619,7 @@ export function applyShowResults(
     briefcases = briefcases.map((b) =>
       b.holderId && departedIds.has(b.holderId) ? { ...b, holderId: null } : b
     );
+    contenderShots = contenderShots.filter((s) => !departedIds.has(s.wrestlerId));
   }
 
 
@@ -1238,10 +1630,35 @@ export function applyShowResults(
   metrics.financials.netProfit += dealEval.sponsorBonus;
   newsBullets.push(...dealEval.news);
 
-  // Find match of the night
+  // Find match of the night & Show MVP performer
   const matchSegs = finalSegments.filter((s) => s.type === 'match');
   const bestSeg = [...(matchSegs.length ? matchSegs : finalSegments)].sort((a, b) => b.rating - a.rating)[0];
   const matchOfTheNight = bestSeg ? `${bestSeg.title} (${bestSeg.rating.toFixed(2)}★)` : 'N/A';
+
+  let mvpWrestler: ShowResult['mvpWrestler'];
+  if (bestSeg && bestSeg.participantIds.length > 0) {
+    const mvpCandidates = bestSeg.participantIds
+      .map((id) => roster.find((w) => w.id === id))
+      .filter((w): w is Wrestler => Boolean(w))
+      .sort((a, b) => {
+        const winA = bestSeg.winnerIds.includes(a.id) ? 1 : 0;
+        const winB = bestSeg.winnerIds.includes(b.id) ? 1 : 0;
+        if (winA !== winB) return winB - winA;
+        return b.popularity - a.popularity;
+      });
+    if (mvpCandidates[0]) {
+      mvpWrestler = {
+        wrestlerId: mvpCandidates[0].id,
+        name: mvpCandidates[0].name,
+        rating: bestSeg.rating,
+      };
+    }
+  }
+
+  if (metrics.pleStakesBonus && (metrics.pleStakesBonus.gateBonus + metrics.pleStakesBonus.buyrateBonus) > 0) {
+    const pleTotal = metrics.pleStakesBonus.gateBonus + metrics.pleStakesBonus.buyrateBonus;
+    newsBullets.push(`PLE Stakes & Hype delivered +$${pleTotal.toLocaleString()} in bonus gate & buyrate revenue.`);
+  }
 
   if (metrics.tvRatingDelta > 0) {
     newsBullets.unshift(`TV rating climbed +${metrics.tvRatingDelta.toFixed(2)} to ${metrics.tvRating.toFixed(2)}.`);
@@ -1252,7 +1669,11 @@ export function applyShowResults(
   const nextBalance = state.balance + metrics.financials.netProfit;
   const fanGain = Math.round((metrics.overallRating - 2.75) * state.fanBase * 0.018);
   const nextFanBase = Math.max(50000, state.fanBase + fanGain);
-  const prestigeDelta = metrics.overallRating >= 4.25 ? 2 : metrics.overallRating >= 3.5 ? 1 : metrics.overallRating < 2.25 ? -2 : 0;
+  const pleProdPrestige =
+    show.tier === 'ppv' && state.pleProductionBoost && metrics.overallRating >= 3.5 ? 1 : 0;
+  const prestigeDelta =
+    (metrics.overallRating >= 4.25 ? 2 : metrics.overallRating >= 3.5 ? 1 : metrics.overallRating < 2.25 ? -2 : 0) +
+    pleProdPrestige;
   const confidenceDelta = metrics.overallRating >= 3.5 ? 3 : metrics.overallRating < 2.5 ? -5 : 0;
 
   const dramaInbox = generateBackstageDrama(state.week, roster, factions, appearedIds, [...newInbox, ...state.inbox], rng);
@@ -1276,6 +1697,8 @@ export function applyShowResults(
     matchOfTheNight,
     newsBullets,
     pressReactions,
+    mvpWrestler,
+    pleStakesBonus: metrics.pleStakesBonus,
   };
 
   // Mark calendar entry done & extend rolling calendar if needed
@@ -1314,6 +1737,11 @@ export function applyShowResults(
     });
     return { ...b, holderId: null };
   });
+
+  // Expire uncashed #1 Contender shots past expiresWeek
+  contenderShots = contenderShots.filter(
+    (shot) => !shot.expiresWeek || nextWeek <= shot.expiresWeek
+  );
 
   const ageAndProgressWrestler = (w: Wrestler): Wrestler => {
     const nextAge = w.age + 1;
@@ -1381,10 +1809,21 @@ export function applyShowResults(
     });
   }
 
-  // Advance competing rival promotions and industry wire
+  // Advance competing rival promotions, titles, mega-feuds, H2H ratings war & PLE counter-programming
   const currentRivals = state.rivals ?? createInitialRivals(state.promotionId);
   const rivalAggression = state.settings?.rivalAggression ?? 1.0;
-  const { nextRivals, headlines: rivalHeadlines } = advanceRivals(currentRivals, state.week, rng, rivalAggression);
+  const upcomingShow = nextCalendar.find((c) => c.week === nextWeek);
+  const {
+    nextRivals,
+    headlines: rivalHeadlines,
+    counterAlerts,
+  } = advanceRivals(currentRivals, state.week, rng, rivalAggression, {
+    playerShowRating: metrics.overallRating,
+    playerTvRating: metrics.tvRating,
+    playerShowName: show.name,
+    nextShow: upcomingShow,
+  });
+  newInbox.push(...counterAlerts);
   const seasonHeadlines: IndustryHeadline[] = rolledNewYear
     ? [
         {
@@ -1403,7 +1842,7 @@ export function applyShowResults(
     },
     ...rivalHeadlines,
     ...(state.industryNews ?? createInitialIndustryNews(state.promotionId)),
-  ].slice(0, 18);
+  ].slice(0, 24);
 
   const nextStateBase: GameState = {
     ...state,
@@ -1444,6 +1883,9 @@ export function applyShowResults(
     tvDeal: dealEval.tvDeal,
     sponsorDeal: dealEval.sponsorDeal,
     briefcases,
+    contenderShots,
+    pleProductionBoost: show.tier === 'ppv' ? false : Boolean(state.pleProductionBoost),
+    pleHypeBonus: show.tier === 'ppv' ? 0 : state.pleHypeBonus ?? 0,
     lastSavedAt: new Date().toISOString(),
   };
 
@@ -1600,6 +2042,7 @@ export function releaseWrestler(
   const briefcases = (state.briefcases ?? []).map((b) =>
     b.holderId === wrestlerId ? { ...b, holderId: null } : b
   );
+  const contenderShots = (state.contenderShots ?? []).filter((s) => s.wrestlerId !== wrestlerId);
 
   return {
     ok: true,
@@ -1613,6 +2056,7 @@ export function releaseWrestler(
       storylines,
       factions: state.factions ? factions : state.factions,
       briefcases: state.briefcases ? briefcases : state.briefcases,
+      contenderShots: state.contenderShots ? contenderShots : state.contenderShots,
       ledger:
         buyout > 0
           ? [
@@ -1657,8 +2101,18 @@ function advanceRivals(
   rivals: RivalPromotion[],
   week: number,
   rng: () => number,
-  rivalAggression = 1.0
-): { nextRivals: RivalPromotion[]; headlines: IndustryHeadline[] } {
+  rivalAggression = 1.0,
+  context?: {
+    playerShowRating: number;
+    playerTvRating: number;
+    playerShowName: string;
+    nextShow?: ShowCalendarEntry;
+  }
+): {
+  nextRivals: RivalPromotion[];
+  headlines: IndustryHeadline[];
+  counterAlerts: InboxMessage[];
+} {
   const headlineVerbs = [
     'draws loud crowd response with heated contract signing main event.',
     'tops weekly streaming charts following a steel cage defense.',
@@ -1667,16 +2121,54 @@ function advanceRivals(
     'sparks industry buzz after a shocking title confrontation involving',
   ];
   const agg = clamp(rivalAggression, 0.6, 1.5);
-  const bias = (agg - 1.0) * 0.08; // positive bias at high aggression
+  const aggBoost = (agg - 1.0) * 0.22; // sharp upward drive at 1.25x–1.5x
   const headlines: IndustryHeadline[] = [];
+  const counterAlerts: InboxMessage[] = [];
+  const nextWeek = week + 1;
+  const playerLeadsTv =
+    context !== undefined && rivals.every((r) => context.playerTvRating >= r.tvRating - 0.1);
+
+  // Pick at most 1 rival to launch a Counter-Programming supershow next week if player has a PLE or leads strongly
+  let counterLauncherId: string | null = null;
+  if (context?.nextShow) {
+    const isNextPle = context.nextShow.tier === 'ppv';
+    const counterChance = isNextPle
+      ? clamp(0.45 + (agg - 0.6) * 0.55, 0.45, 0.96)
+      : playerLeadsTv && agg >= 1.1
+      ? clamp((agg - 1.0) * 0.65, 0.12, 0.4)
+      : 0;
+    if (counterChance > 0 && rng() < counterChance) {
+      const sorted = [...rivals].sort((a, b) => b.tvRating - a.tvRating);
+      counterLauncherId = sorted[0]?.id ?? null;
+    }
+  }
+
   const nextRivals = rivals.map((r) => {
-    const swing = (rng() - 0.44 + bias) * (0.14 * (0.85 + agg * 0.15));
-    const tvRatingDelta = Math.round(clamp(swing, -0.14, 0.2) * 100) / 100;
-    const tvRating = Math.round(clamp(r.tvRating + tvRatingDelta, 0.35, 5.2) * 100) / 100;
-    const baseShow = r.avgShowRating + (rng() - 0.46 + bias * 2.5) * 0.9;
-    const lastShowRating = Math.round(clamp(baseShow, 2.5, 5.0) * 4) / 4;
-    const avgShowRating = Math.round((r.avgShowRating * 0.78 + lastShowRating * 0.22) * 100) / 100;
-    const fanDelta = Math.round(r.fanBase * (tvRatingDelta * 0.08 + (lastShowRating - 3.3) * 0.004));
+    // Adaptive surge when trailing the player at higher aggression
+    const trailingGap =
+      context && context.playerTvRating > r.tvRating
+        ? clamp((context.playerTvRating - r.tvRating) * 0.14 * agg, 0, 0.12)
+        : 0;
+    const executedCounterThisWeek = r.counterProgram?.targetWeek === week;
+    const counterBonusStars = executedCounterThisWeek ? 0.35 : 0;
+
+    const swing =
+      (rng() - 0.42 + aggBoost + trailingGap) * (0.17 * (0.8 + agg * 0.25)) +
+      (executedCounterThisWeek ? 0.05 : 0);
+    const tvRatingDelta = Math.round(clamp(swing, -0.14, 0.26) * 100) / 100;
+    // Removed artificial 5.2 cap — rivals can climb up to 6.5 alongside the player
+    const tvRating = Math.round(clamp(r.tvRating + tvRatingDelta, 0.35, 6.5) * 100) / 100;
+
+    const baseShow =
+      r.avgShowRating +
+      (rng() - 0.44 + (agg - 1.0) * 0.42) * 0.85 +
+      counterBonusStars;
+    const lastShowRating = Math.round(clamp(baseShow, 2.75, 5.0) * 4) / 4;
+    const avgShowRating =
+      Math.round((r.avgShowRating * 0.76 + lastShowRating * 0.24) * 100) / 100;
+    const fanDelta = Math.round(
+      r.fanBase * (tvRatingDelta * 0.085 + (lastShowRating - 3.35) * 0.005)
+    );
     const fanBase = Math.max(120_000, r.fanBase + fanDelta);
     const prestigeDelta = lastShowRating >= 4.25 ? 1 : lastShowRating < 3.0 ? -1 : 0;
     const prestige = clamp(r.prestige + prestigeDelta, 40, 99);
@@ -1687,18 +2179,146 @@ function advanceRivals(
     const momentumTrend: RivalPromotion['momentumTrend'] =
       tvRatingDelta >= 0.04 ? 'rising' : tvRatingDelta <= -0.04 ? 'cooling' : 'steady';
 
-    const verbIdx = Math.floor(rng() * headlineVerbs.length);
-    const headline =
-      verbIdx >= 2
-        ? `${r.tvShowName} ${headlineVerbs[verbIdx]} ${r.topStar} (${lastShowRating.toFixed(2)}★).`
-        : `${r.tvShowName} ${headlineVerbs[verbIdx]} (${lastShowRating.toFixed(2)}★)`;
+    // Track Head-to-Head Ratings War vs. Player
+    let weeklyWinsVsPlayer = r.weeklyWinsVsPlayer ?? 0;
+    let weeklyLossesVsPlayer = r.weeklyLossesVsPlayer ?? 0;
+    if (context) {
+      if (lastShowRating > context.playerShowRating) {
+        weeklyWinsVsPlayer += 1;
+      } else if (lastShowRating < context.playerShowRating) {
+        weeklyLossesVsPlayer += 1;
+      }
+    }
 
-    if (rng() < 0.45 || lastShowRating >= 4.25) {
+    // Simulate Rival Roster momentum shifts
+    const nextRoster = (r.roster ?? []).map((star) => ({
+      ...star,
+      momentum: clamp(star.momentum + Math.round((rng() - 0.46) * 8), 55, 99),
+      popularity: clamp(
+        star.popularity + (lastShowRating >= 4.25 && rng() < 0.25 ? 1 : 0),
+        60,
+        99
+      ),
+    }));
+
+    // Simulate Rival Championships (defenses + shocking title changes!)
+    let worldChampion = r.worldChampion;
+    const nextTitles = (r.titles ?? []).map((t) => {
+      const defended = rng() < (t.division === 'world' ? 0.28 : 0.42);
+      if (!defended) return t;
+
+      const changeChance = t.division === 'world' ? 0.16 * agg : 0.24 * agg;
+      const pool = nextRoster.filter((s) =>
+        t.division === 'women'
+          ? s.role === 'Women’s Ace' && s.name !== t.holder
+          : s.role !== 'Women’s Ace' && s.name !== t.holder
+      );
+      if (pool.length > 0 && rng() < changeChance) {
+        const challenger = pool[Math.floor(rng() * pool.length)];
+        headlines.push({
+          week,
+          promotionShort: r.shortName,
+          text: `TITLE CHANGE! ${challenger.name} dethroned ${t.holder} to win the ${t.name} on ${r.tvShowName}!`,
+        });
+        if (t.division === 'world') worldChampion = challenger.name;
+        return {
+          ...t,
+          holder: challenger.name,
+          defenses: 0,
+          wonWeek: week,
+          prestige: clamp(t.prestige + 1, 70, 99),
+        };
+      }
+      return { ...t, defenses: t.defenses + 1 };
+    });
+
+    // Simulate Rival Mega-Feuds (build heat, blow off on target week, spawn fresh rivalries)
+    const nextMegaFeuds = (r.megaFeuds ?? []).map((mf) => {
+      if (!mf.active) return mf;
+      const nextHeat = clamp(mf.heat + Math.round(3 + rng() * 6), 55, 100);
+      if (week >= mf.blowoffWeek && nextHeat >= 85) {
+        headlines.push({
+          week,
+          promotionShort: r.shortName,
+          text: `MEGA-FEUD BLOWOFF: ${mf.stars[0]} vs. ${mf.stars[1]} tore the house down to conclude "${mf.title}" (${Math.min(5, lastShowRating + 0.25).toFixed(2)}★).`,
+        });
+        // Rotate into a fresh hot feud among top roster stars
+        const eligible = nextRoster.filter((s) => s.role !== 'Women’s Ace');
+        if (eligible.length >= 2) {
+          const sA = eligible[Math.floor(rng() * eligible.length)];
+          const sB = eligible.find((s) => s.name !== sA.name && s.alignment !== sA.alignment) ?? eligible.find((s) => s.name !== sA.name)!;
+          return {
+            id: `rmf_${r.id}_${week}`,
+            title: `${sA.name.split(' ')[1] ?? sA.name} vs. ${sB.name.split(' ')[1] ?? sB.name}: Collision Course`,
+            stars: [sA.name, sB.name] as [string, string],
+            heat: 68,
+            blowoffWeek: week + 4,
+            active: true,
+          };
+        }
+        return { ...mf, heat: 65, blowoffWeek: week + 4 };
+      }
+      return { ...mf, heat: nextHeat };
+    });
+
+    // Schedule next week's Counter-Programming Supershow if selected
+    let nextCounter: RivalPromotion['counterProgram'] = null;
+    if (counterLauncherId === r.id && context?.nextShow) {
+      const leadFeud = nextMegaFeuds[0];
+      const headlineMatch = leadFeud
+        ? `${leadFeud.stars[0]} vs. ${leadFeud.stars[1]} (World Title / Grudge Main Event)`
+        : `${r.worldChampion} Championship Open Challenge`;
+      const eventName =
+        context.nextShow.tier === 'ppv'
+          ? `${r.shortName} Counter-Program Supershow`
+          : `${r.tvShowName}: Loaded Special Edition`;
+      const strength =
+        Math.round(clamp(3.85 + (agg - 0.6) * 0.65 + rng() * 0.2, 3.85, 4.65) * 20) / 20;
+      const tvPressure = Math.round(clamp(0.08 + agg * 0.08, 0.1, 0.22) * 100) / 100;
+      nextCounter = {
+        targetWeek: nextWeek,
+        eventName,
+        headlineMatch,
+        strength,
+        tvPressure,
+      };
+      headlines.push({
+        week,
+        promotionShort: r.shortName,
+        text: `COUNTER-PROGRAMMING ALERT: ${r.name} scheduled "${eventName}" (${headlineMatch}) head-to-head against Week ${nextWeek}!`,
+      });
+      counterAlerts.push({
+        id: `cp_${nextWeek}_${r.id}`,
+        week: nextWeek,
+        sender: 'Broadcast Intelligence',
+        role: 'Ratings War Desk',
+        subject: `Counter-Programming Threat: ${eventName}`,
+        body: `${r.name} is going head-to-head against ${context.nextShow.name} with "${eventName}" headlined by ${headlineMatch}. Deliver ${strength.toFixed(2)}★+ or risk a -${tvPressure.toFixed(2)} TV rating hit and softer gate draw.`,
+        category: 'network',
+        read: false,
+        resolved: true,
+      });
+    }
+
+    const topStar =
+      [...nextRoster].sort((a, b) => b.popularity + b.momentum - (a.popularity + a.momentum))[0]
+        ?.name ?? r.topStar;
+
+    const verbIdx = Math.floor(rng() * headlineVerbs.length);
+    const headline = executedCounterThisWeek
+      ? `${r.shortName} counter-programmed ${context?.playerShowName ?? 'the market'} with a ${lastShowRating.toFixed(2)}★ supershow!`
+      : verbIdx >= 2
+      ? `${r.tvShowName} ${headlineVerbs[verbIdx]} ${topStar} (${lastShowRating.toFixed(2)}★).`
+      : `${r.tvShowName} ${headlineVerbs[verbIdx]} (${lastShowRating.toFixed(2)}★)`;
+
+    if (rng() < 0.5 || lastShowRating >= 4.25 || executedCounterThisWeek) {
       headlines.push({ week, promotionShort: r.shortName, text: headline });
     }
 
     return {
       ...r,
+      topStar,
+      worldChampion,
       tvRating,
       tvRatingDelta,
       fanBase,
@@ -1707,11 +2327,18 @@ function advanceRivals(
       lastShowRating,
       lastAttendance,
       tvRatingHistory: [...r.tvRatingHistory.slice(-11), { week, rating: tvRating }],
+      recentShowRatings: [...(r.recentShowRatings ?? []).slice(-7), lastShowRating],
       recentHeadline: headline,
       momentumTrend,
+      roster: nextRoster,
+      titles: nextTitles,
+      megaFeuds: nextMegaFeuds,
+      counterProgram: nextCounter,
+      weeklyWinsVsPlayer,
+      weeklyLossesVsPlayer,
     };
   });
-  return { nextRivals, headlines };
+  return { nextRivals, headlines, counterAlerts };
 }
 
 export function createStoryline(
@@ -1993,6 +2620,9 @@ export function quickSimWeeks(
         turnWrestlerIds: seg.turnWrestlerIds,
         isCashIn: seg.isCashIn,
         isMainEvent: seg.isMainEvent,
+        isContenderMatch: seg.isContenderMatch,
+        contenderChampionshipId: seg.contenderChampionshipId ?? null,
+        isBlowoff: seg.isBlowoff,
       };
     });
 
@@ -2026,6 +2656,204 @@ export function endStoryline(state: GameState, storylineId: string): GameState {
     ...state,
     storylines: state.storylines.map((s) => (s.id === storylineId ? { ...s, active: false } : s)),
     lastSavedAt: new Date().toISOString(),
+  };
+}
+
+export function applyStorylineTwist(
+  state: GameState,
+  storylineId: string,
+  twist: StorylineTwistType,
+  extraWrestlerId?: string
+): { ok: boolean; message: string; state: GameState } {
+  const story = state.storylines.find((s) => s.id === storylineId && s.active);
+  if (!story) return { ok: false, message: 'Active storyline not found.', state };
+  if (story.twistUsed) {
+    return { ok: false, message: 'Creative Twist already used for this storyline.', state };
+  }
+  const status = getStorylineStatus(story, state.week);
+  if (!status.canTwist) {
+    return {
+      ok: false,
+      message: 'Reach Heat 75+ or Feud Fatigue before triggering a Creative Twist.',
+      state,
+    };
+  }
+
+  let nextParticipants = [...story.participantIds];
+  let twistLabel = 'Personal Stakes Raised';
+  if (twist === 'stipulation_escalation') {
+    twistLabel = 'Stipulation Escalation';
+  } else if (twist === 'personal_stakes') {
+    twistLabel = 'Personal Stakes Raised';
+  } else if (twist === 'third_rival') {
+    if (!extraWrestlerId) {
+      return { ok: false, message: 'Select a third rival to inject into the feud.', state };
+    }
+    const extra = state.roster.find((w) => w.id === extraWrestlerId && !w.injury);
+    if (!extra) return { ok: false, message: 'Selected wrestler is unavailable.', state };
+    if (nextParticipants.includes(extra.id)) {
+      return { ok: false, message: `${extra.name} is already part of this rivalry.`, state };
+    }
+    nextParticipants.push(extra.id);
+    twistLabel = `Third Rival Added (${extra.name})`;
+  }
+
+  const nextStorylines = state.storylines.map((s) =>
+    s.id === storylineId
+      ? {
+          ...s,
+          participantIds: nextParticipants,
+          heat: clamp(s.heat + 8, 10, 100),
+          intensity: 3 as const,
+          staleness: 0,
+          weeksAtPeak: 0,
+          twistUsed: true,
+          twistLabel,
+          targetBlowoffWeek: Math.max(s.targetBlowoffWeek, state.week + 3),
+        }
+      : s
+  );
+
+  return {
+    ok: true,
+    message: `Creative Twist applied to "${story.title}": ${twistLabel} (+8 Heat, freshness reset for 3 weeks).`,
+    state: {
+      ...state,
+      storylines: nextStorylines,
+      lastSavedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function setStorylineExtendedRun(
+  state: GameState,
+  storylineId: string,
+  extended: boolean
+): GameState {
+  return {
+    ...state,
+    storylines: state.storylines.map((s) =>
+      s.id === storylineId ? { ...s, allowExtendedRun: extended } : s
+    ),
+    lastSavedAt: new Date().toISOString(),
+  };
+}
+
+export function bookStorylineSegmentToCard(
+  state: GameState,
+  storylineId: string,
+  asBlowoff: boolean
+): { ok: boolean; message: string; segmentId?: string; state: GameState } {
+  const story = state.storylines.find((s) => s.id === storylineId && s.active);
+  if (!story) return { ok: false, message: 'Active storyline not found.', state };
+
+  const healthyParticipants = story.participantIds
+    .map((id) => state.roster.find((w) => w.id === id && !w.injury))
+    .filter((w): w is Wrestler => Boolean(w));
+
+  if (healthyParticipants.length < 2) {
+    return {
+      ok: false,
+      message: 'At least 2 healthy feuding participants are required to book this segment.',
+      state,
+    };
+  }
+
+  const show = getCurrentShow(state);
+  const segId = `story_seg_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+  if (asBlowoff) {
+    if (story.heat < 75 || story.segmentsRun < 2) {
+      return {
+        ok: false,
+        message: 'Blowoff requires Heat 75+ and at least 2 segments built.',
+        state,
+      };
+    }
+    const leadGender = healthyParticipants[0].gender ?? 'male';
+    const feudPair = healthyParticipants.filter((w) => (w.gender ?? 'male') === leadGender);
+    if (feudPair.length < 2) {
+      return {
+        ok: false,
+        message: 'Feud blowoff requires at least 2 same-division rivals.',
+        state,
+      };
+    }
+    const matchType: MatchType =
+      feudPair.length === 3
+        ? 'triple_threat'
+        : feudPair.length >= 4
+        ? 'fatal_four_way'
+        : story.heat >= 92
+        ? 'steel_cage'
+        : story.heat >= 84
+        ? 'last_man_standing'
+        : 'no_dq';
+    const selected = feudPair.slice(0, matchType === 'triple_threat' ? 3 : matchType === 'fatal_four_way' ? 4 : 2);
+    const otherTvTitleExists =
+      show.tier === 'tv' && state.currentCard.some((s) => s.type === 'match' && Boolean(s.championshipId));
+    const eligibleBelt = state.championships.find((c) => {
+      if (c.division === 'tag') return false;
+      const involvesHolder = selected.some((p) => c.holderIds.includes(p.id));
+      if (!involvesHolder) return false;
+      if (show.tier === 'tv' && (isWorldChampionship(c) || otherTvTitleExists)) return false;
+      return true;
+    });
+
+    const newSeg: BookedSegment = {
+      id: segId,
+      type: 'match',
+      title: `Feud Blowoff: ${selected.map((w) => w.name).join(' vs. ')}`,
+      participantIds: selected.map((w) => w.id),
+      matchType,
+      championshipId: eligibleBelt?.id ?? null,
+      storylineId: story.id,
+      winnerIds: [selected[0].id],
+      finish: 'clean_pin',
+      roadAgentFocus: 'workrate',
+      plannedMinutes: show.tier === 'ppv' ? 24 : 18,
+      isMainEvent: true,
+      isBlowoff: true,
+    };
+
+    const nextCard = [
+      ...state.currentCard.map((s) => ({ ...s, isMainEvent: false })),
+      newSeg,
+    ];
+    return {
+      ok: true,
+      segmentId: segId,
+      message: `Booked direct blowoff "${newSeg.title}" into the Main Event slot.`,
+      state: { ...state, currentCard: nextCard, lastSavedAt: new Date().toISOString() },
+    };
+  }
+
+  // Regular storyline build segment (promo face-off so we don't burn the 1v1 match prematurely)
+  const speakers = healthyParticipants.slice(0, 2);
+  const newSeg: BookedSegment = {
+    id: segId,
+    type: 'promo',
+    promoType: story.heat >= 65 ? 'contract_signing' : 'in_ring_confrontation',
+    title: `${story.heat >= 65 ? 'Contract Signing' : 'Face-Off'}: ${speakers.map((w) => w.name).join(' & ')}`,
+    participantIds: speakers.map((w) => w.id),
+    matchType: 'singles',
+    championshipId: null,
+    storylineId: story.id,
+    winnerIds: [speakers[0].id],
+    finish: 'clean_pin',
+    roadAgentFocus: 'storytelling',
+    plannedMinutes: 10,
+    isMainEvent: false,
+  };
+  return {
+    ok: true,
+    segmentId: segId,
+    message: `Added storyline segment "${newSeg.title}" to this week's card.`,
+    state: {
+      ...state,
+      currentCard: [...state.currentCard, newSeg],
+      lastSavedAt: new Date().toISOString(),
+    },
   };
 }
 

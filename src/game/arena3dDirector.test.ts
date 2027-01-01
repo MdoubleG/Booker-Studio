@@ -278,3 +278,123 @@ test('evaluateChoreographyMotion triggers finisher impact banner metadata and co
   const evalKick = evaluateChoreographyMotion(baseLate, lateInput, 3.1);
   assert.ok(evalKick.motion.matRecoil > 0);
 });
+
+test('action-aware camera clears top rope and referee stays outside grapple sightline', () => {
+  const state = createInitialState('wwe_raw');
+  const p1 = state.roster[0];
+  const p2 = state.roster[1];
+
+  const seg: BookedSegment = {
+    id: 'seg_grapple_cam',
+    type: 'match',
+    title: 'Grapple Sightline Test',
+    participantIds: [p1.id, p2.id],
+    matchType: 'singles',
+    championshipId: null,
+    storylineId: null,
+    winnerIds: [p1.id],
+    finish: 'clean_pin',
+    roadAgentFocus: 'workrate',
+    plannedMinutes: 12,
+    isMainEvent: false,
+  };
+
+  const grappleInput: ChoreographyInput = {
+    segment: seg,
+    participants: [p1, p2],
+    activeBeat: { minute: 5, crowdHeat: 82, text: 'Center ring lockup!', tag: 'exchange' },
+    currentMinute: 5,
+    plannedTotal: 12,
+    liveHeat: 82,
+    isPlaying: true,
+    audiblePaused: false,
+    segFinished: false,
+    isTitleMatch: false,
+  };
+  const baseFrame = computeChoreographyPlan(grappleInput);
+  const activeFrame = evaluateChoreographyMotion(baseFrame, grappleInput, 1.4);
+
+  // Referee must stay clear of active grapple midpoint and never block the +Z front sightline
+  const midX = (activeFrame.actors[0].position.x + activeFrame.actors[1].position.x) * 0.5;
+  const midZ = (activeFrame.actors[0].position.z + activeFrame.actors[1].position.z) * 0.5;
+  const refDist = Math.hypot(
+    activeFrame.referee.position.x - midX,
+    activeFrame.referee.position.z - midZ
+  );
+  assert.ok(refDist >= 1.65, `Expected referee >= 1.65m from grapple midpoint, got ${refDist.toFixed(2)}`);
+  assert.ok(
+    activeFrame.referee.position.z <= midZ + 0.5,
+    `Expected referee behind/flanking action, got refZ=${activeFrame.referee.position.z.toFixed(2)} vs midZ=${midZ.toFixed(2)}`
+  );
+
+  // Elevated ringside & corner cameras clear the top rope (y = 2.43 at z = 2.82)
+  const ringsideCam = computeCameraRigTarget('ringside', activeFrame, 4.0);
+  const cornerCam = computeCameraRigTarget('corner', activeFrame, 4.0);
+  assert.ok(ringsideCam.position.y >= 3.45, `Expected elevated ringside cam, got y=${ringsideCam.position.y}`);
+  assert.ok(cornerCam.position.y >= 3.85, `Expected elevated corner cam, got y=${cornerCam.position.y}`);
+
+  // Camera tracks off-center wrestlers dynamically
+  const shiftedFrame = {
+    ...activeFrame,
+    actors: activeFrame.actors.map((a) => ({
+      ...a,
+      position: { ...a.position, x: a.position.x + 1.4 },
+    })),
+  };
+  const shiftedCam = computeCameraRigTarget('hard_cam', shiftedFrame, 4.0);
+  const centerCam = computeCameraRigTarget('hard_cam', activeFrame, 4.0);
+  assert.ok(
+    shiftedCam.lookAt.x > centerCam.lookAt.x + 0.4,
+    'Camera lookAt.x should track off-center action centroid'
+  );
+});
+
+test('nearfall drama emits progressive pinCountBeat and 2.9 kickout signal', () => {
+  const state = createInitialState('wwe_raw');
+  const p1 = state.roster[0];
+  const p2 = state.roster[1];
+
+  const seg: BookedSegment = {
+    id: 'seg_pin_drama',
+    type: 'match',
+    title: 'Main Event Pinfall Drama',
+    participantIds: [p1.id, p2.id],
+    matchType: 'singles',
+    championshipId: state.championships[0].id,
+    storylineId: null,
+    winnerIds: [p1.id],
+    finish: 'clean_pin',
+    roadAgentFocus: 'workrate',
+    plannedMinutes: 14,
+    isMainEvent: true,
+  };
+
+  const nearfallInput: ChoreographyInput = {
+    segment: seg,
+    participants: [p1, p2],
+    activeBeat: { minute: 12, crowdHeat: 93, text: 'Signature finisher into cover!', tag: 'nearfall' },
+    currentMinute: 12,
+    plannedTotal: 14,
+    liveHeat: 93,
+    isPlaying: true,
+    audiblePaused: false,
+    segFinished: false,
+    isTitleMatch: true,
+  };
+
+  const base = computeChoreographyPlan(nearfallInput);
+  // Sample throughout the 4.2s near-fall cycle to verify count 1, count 2, and 2.9 kickout
+  let sawCount1 = false;
+  let sawCount2 = false;
+  let sawKickout = false;
+  for (let t = 0.2; t <= 4.1; t += 0.2) {
+    const f = evaluateChoreographyMotion(base, nearfallInput, t);
+    if (f.motion.pinCountBeat === 1) sawCount1 = true;
+    if (f.motion.pinCountBeat === 2) sawCount2 = true;
+    if (f.motion.isNearFallKickout) sawKickout = true;
+  }
+  assert.ok(sawCount1, 'Should emit pinCountBeat === 1 during nearfall sequence');
+  assert.ok(sawCount2, 'Should emit pinCountBeat === 2 during nearfall sequence');
+  assert.ok(sawKickout, 'Should emit isNearFallKickout === true on 2.9 kickout');
+});
+

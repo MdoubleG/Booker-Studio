@@ -28,8 +28,8 @@ import { AssetDiagnosticInfo, AssetLoaderManager } from '../game/assetLoader';
 import {
   adaptMixamoClip,
   BoneFloorProbe,
+  calibrateFloorProbesFromBindPose,
   clampInsideRing,
-  collectFloorProbes,
   groundActorToRingMat,
   RING_SAFE_HALF_EXTENT,
   RootMotionMode,
@@ -492,61 +492,51 @@ export function CenaRigTestStage({ onExit }: CenaRigTestStageProps) {
 
     (async () => {
       try {
-        const uniqueUrls = Array.from(
-          new Set([
-            '/models/characters/john_cena_mixamo_rigged.fbx',
-            ...CLIP_CONFIGS.map((c) => c.sourceUrl),
-          ])
-        );
+        const cenaGlbUrl = '/models/characters/john_cena.glb';
+        const fbxClipUrls = Array.from(new Set(CLIP_CONFIGS.map((c) => c.sourceUrl)));
 
         const loaded = new Map<string, THREE.Group>();
-        await Promise.all(
-          uniqueUrls.map(async (url) => {
+        const [cenaModel] = await Promise.all([
+          AssetLoaderManager.loadGlb(cenaGlbUrl),
+          ...fbxClipUrls.map(async (url) => {
             const obj = await AssetLoaderManager.loadFbx(url);
             loaded.set(url, obj);
-          })
-        );
+          }),
+        ]);
         if (disposed) return;
 
-        const cenaFbx = loaded.get('/models/characters/john_cena_mixamo_rigged.fbx')!;
-        charDiag = AssetLoaderManager.inspectAsset(cenaFbx, 'john_cena_mixamo_rigged.fbx');
+        charDiag = AssetLoaderManager.inspectAsset(cenaModel, 'john_cena.glb');
 
-        cenaFbx.updateMatrixWorld(true);
-        const charBox = new THREE.Box3().setFromObject(cenaFbx);
+        cenaModel.updateMatrixWorld(true);
+        const charBox = new THREE.Box3().setFromObject(cenaModel);
         const charSize = new THREE.Vector3();
         charBox.getSize(charSize);
         charHeight = Math.max(0.1, charSize.y);
 
         const modelScale = TARGET_CENA_HEIGHT / charHeight;
-        cenaFbx.scale.setScalar(modelScale);
-        cenaFbx.position.set(0, -charBox.min.y * modelScale, 0);
+        cenaModel.scale.setScalar(modelScale);
+        cenaModel.position.set(0, -charBox.min.y * modelScale, 0);
 
-        cenaFbx.traverse((obj) => {
+        cenaModel.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             mesh.castShadow = !isSoftwareGl;
             mesh.receiveShadow = true;
             mesh.frustumCulled = false;
-            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-            for (const m of mats) {
-              if (m && (m as THREE.MeshPhongMaterial).color) {
-                (m as THREE.MeshPhongMaterial).shininess = 24;
-              }
-            }
           }
         });
 
         actorRoot = new THREE.Group();
         actorRoot.position.set(0, RING_MAT_Y, 0);
-        actorRoot.add(cenaFbx);
+        actorRoot.add(cenaModel);
         scene.add(actorRoot);
 
         skelHelper = new THREE.SkeletonHelper(actorRoot);
         skelHelper.visible = controlsRef.current.showSkeleton;
         scene.add(skelHelper);
 
-        floorProbes = collectFloorProbes(actorRoot);
-        mixer = new THREE.AnimationMixer(cenaFbx);
+        floorProbes = calibrateFloorProbesFromBindPose(actorRoot, cenaModel, TARGET_CENA_HEIGHT);
+        mixer = new THREE.AnimationMixer(cenaModel);
         animController = new WrestlerAnimationController(mixer);
 
         for (const [url, obj] of loaded.entries()) {

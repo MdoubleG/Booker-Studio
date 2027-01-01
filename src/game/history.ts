@@ -1,13 +1,146 @@
 import { STORYLINE_TEMPLATES } from './catalog';
 import {
+  BookedSegment,
+  Championship,
   ChemistryPair,
   GameState,
   PairHistoryEntry,
   SegmentResult,
+  Storyline,
   StorylineArchetype,
   StorylineSuggestion,
   Wrestler,
 } from './types';
+
+export function isWorldChampionship(champ: Championship | null | undefined): boolean {
+  return Boolean(champ && (champ.division === 'world' || champ.division === 'women'));
+}
+
+export function hasDirectFeudFaceoff(
+  segmentParticipantIds: string[],
+  storyline: Storyline | null | undefined
+): boolean {
+  if (!storyline || storyline.participantIds.length < 2) return false;
+  const booked = new Set(segmentParticipantIds);
+  let matched = 0;
+  for (const pid of storyline.participantIds) {
+    if (booked.has(pid)) matched += 1;
+  }
+  return matched >= 2;
+}
+
+export function checkBlowoffEligibility(
+  segment: Pick<BookedSegment, 'type' | 'participantIds' | 'storylineId'>,
+  storyline: Storyline | null | undefined,
+  roster?: Wrestler[]
+): { eligible: boolean; reason?: string } {
+  if (!storyline || !storyline.active) {
+    return { eligible: false, reason: 'Link an active storyline before marking a blowoff.' };
+  }
+  if (segment.type !== 'match') {
+    return { eligible: false, reason: 'Feud blowoffs must be booked as a match, not a promo.' };
+  }
+  if (!hasDirectFeudFaceoff(segment.participantIds, storyline)) {
+    const names = roster
+      ? storyline.participantIds
+          .map((id) => roster.find((w) => w.id === id)?.name)
+          .filter((n): n is string => Boolean(n))
+      : [];
+    const vsLabel = names.length >= 2 ? `${names[0]} vs. ${names[1]}` : 'the feuding rivals';
+    return {
+      eligible: false,
+      reason: `Blowoff must be a direct clash pitting ${vsLabel} against each other (no proxy opponents).`,
+    };
+  }
+  if (storyline.heat < 75) {
+    return {
+      eligible: false,
+      reason: `Feud needs Heat 75+ before booking a blowoff (currently ${storyline.heat}/100).`,
+    };
+  }
+  if (storyline.segmentsRun < 2) {
+    return {
+      eligible: false,
+      reason: `Build at least 2 storyline segments before booking the blowoff (${storyline.segmentsRun}/2 run).`,
+    };
+  }
+  return { eligible: true };
+}
+
+export interface StorylineStatusInfo {
+  stage: 'spark' | 'escalation' | 'boiling' | 'blowoff_ready' | 'extended_hot' | 'stale';
+  stageIndex: 1 | 2 | 3 | 4;
+  stageLabel: string;
+  blowoffReady: boolean;
+  staleness: number;
+  isStale: boolean;
+  stalenessPenalty: number;
+  unlockedStipulations: string[];
+  canTwist: boolean;
+}
+
+export function getStorylineStatus(
+  storyline: Storyline,
+  currentWeek: number
+): StorylineStatusInfo {
+  const staleness = storyline.staleness ?? 0;
+  const isStale = staleness >= 40;
+  const stalenessPenalty =
+    staleness >= 75 ? 8.0 : staleness >= 55 ? 5.5 : staleness >= 40 ? 3.5 : 0;
+  const blowoffReady = storyline.active && storyline.heat >= 75 && storyline.segmentsRun >= 2;
+  const canTwist =
+    storyline.active && !storyline.twistUsed && (storyline.heat >= 75 || staleness >= 25);
+
+  const unlockedStipulations =
+    storyline.heat >= 95
+      ? ['Steel Cage', 'I Quit', 'Last Man Standing', 'TLC']
+      : storyline.heat >= 85
+      ? ['Steel Cage', 'Last Man Standing', 'Ladder']
+      : storyline.heat >= 75
+      ? ['No DQ', 'Submission Match']
+      : [];
+
+  let stage: StorylineStatusInfo['stage'] = 'spark';
+  let stageIndex: 1 | 2 | 3 | 4 = 1;
+  let stageLabel = 'Spark';
+
+  if (isStale) {
+    stage = 'stale';
+    stageIndex = 4;
+    stageLabel = 'Stale Backlash';
+  } else if (
+    storyline.heat >= 98 &&
+    ((storyline.weeksAtPeak ?? 0) >= 1 || storyline.blowoffCompletedWeek !== undefined)
+  ) {
+    stage = 'extended_hot';
+    stageIndex = 4;
+    stageLabel = 'Extended Peak';
+  } else if (blowoffReady) {
+    stage = 'blowoff_ready';
+    stageIndex = 4;
+    stageLabel = 'Blowoff Ready';
+  } else if (storyline.heat >= 62 || currentWeek >= storyline.targetBlowoffWeek - 1) {
+    stage = 'boiling';
+    stageIndex = 3;
+    stageLabel = 'Boiling Point';
+  } else if (storyline.heat >= 44 || storyline.segmentsRun >= 1) {
+    stage = 'escalation';
+    stageIndex = 2;
+    stageLabel = 'Escalation';
+  }
+
+  return {
+    stage,
+    stageIndex,
+    stageLabel,
+    blowoffReady,
+    staleness,
+    isStale,
+    stalenessPenalty,
+    unlockedStipulations,
+    canTwist,
+  };
+}
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -95,16 +228,18 @@ export function getStalenessCheck(
       if (!entry || entry.matches === 0) continue;
 
       const weeksAgo = currentWeek - entry.lastMatchWeek;
-      const recentMatches = entry.recentMatchWeeks.filter((w) => currentWeek - w <= 6).length;
+      const recentMatches = entry.recentMatchWeeks.filter((w) => currentWeek - w <= 8).length;
 
-      if (weeksAgo <= 4 && !isBlowoff) {
-        const pen = (weeksAgo <= 1 ? 7 : weeksAgo === 2 ? 5 : 3) + Math.max(0, recentMatches - 1) * 2;
+      if (weeksAgo <= 6 && !isBlowoff) {
+        const basePen =
+          weeksAgo <= 1 ? 9 : weeksAgo === 2 ? 7.5 : weeksAgo <= 4 ? 5.5 : 3.5;
+        const pen = basePen + Math.max(0, recentMatches - 1) * 2.5;
         if (pen > worstPenalty) {
           worstPenalty = pen;
           staleWeeks = weeksAgo;
           staleCount = recentMatches;
         }
-      } else if (weeksAgo >= 8 && entry.tension >= 30) {
+      } else if (weeksAgo >= 9 && entry.tension >= 30) {
         const bonus = entry.tension >= 60 ? 5 : 3;
         if (bonus > bestGrudge) bestGrudge = bonus;
       }
@@ -113,10 +248,10 @@ export function getStalenessCheck(
 
   if (worstPenalty > 0 && staleWeeks !== null) {
     return {
-      ratingPenalty: Math.min(12, worstPenalty),
-      heatPenalty: Math.min(18, worstPenalty * 2),
+      ratingPenalty: Math.min(15, worstPenalty),
+      heatPenalty: Math.min(24, Math.round(worstPenalty * 2)),
       grudgeBonus: 0,
-      note: `Stale rematch (fought ${staleWeeks}w ago${staleCount > 1 ? `, ${staleCount}x in 6w` : ''})`,
+      note: `Stale rematch (fought ${staleWeeks}w ago${staleCount > 1 ? `, ${staleCount}x in 8w` : ''})`,
       isStale: true,
     };
   }

@@ -1,10 +1,10 @@
-import { ArrowRight, Calendar, ChevronRight, FastForward, Globe, Tv } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Calendar, ChevronRight, FastForward, Flame, Globe, ShieldCheck, Sparkles, Trophy, Tv } from 'lucide-react';
 import { getBrandTheme } from '../game/brandThemes';
 import { createInitialDeals } from '../game/deals';
-import { getCurrentShow } from '../game/engine';
+import { getCurrentShow, getRoadToPleSummary, GM_BACKSTAGE_ACTIONS } from '../game/engine';
 import { formatFans, formatMoney, formatWeekDate } from '../game/format';
 import { createInitialRivals } from '../game/seed';
-import { GameState, NavView } from '../game/types';
+import { GameState, GmActionId, NavView } from '../game/types';
 import { PromotionEmblem } from './BrandMark';
 import { MediaImage } from './MediaImage';
 import { Sparkline } from './Sparkline';
@@ -14,13 +14,24 @@ interface OfficeViewProps {
   onNavigate: (view: NavView) => void;
   onLaunchShow: () => void;
   onQuickSim: (mode: 'one_week' | 'next_ppv') => void;
+  onGmAction?: (actionId: GmActionId) => void;
   onSelectWrestler: (id: string) => void;
 }
 
-export function OfficeView({ state, onNavigate, onLaunchShow, onQuickSim, onSelectWrestler }: OfficeViewProps) {
+export function OfficeView({
+  state,
+  onNavigate,
+  onLaunchShow,
+  onQuickSim,
+  onGmAction,
+  onSelectWrestler,
+}: OfficeViewProps) {
   const show = getCurrentShow(state);
   const brandTheme = getBrandTheme(state.promotionId);
-  const nextPpv = state.calendar.find((c) => !c.completed && c.tier === 'ppv');
+  const roadToPle = getRoadToPleSummary(state);
+  const nextPpv = roadToPle.nextPle;
+  const gmActionUsedThisWeek = state.gmActionsUsedWeek === state.week;
+  const activeShots = state.contenderShots ?? [];
   const activeStories = state.storylines.filter((s) => s.active).slice(0, 4);
   const unreadInbox = state.inbox.filter((m) => !m.read || !m.resolved).slice(0, 4);
   const injured = state.roster.filter((w) => w.injury !== null);
@@ -34,6 +45,9 @@ export function OfficeView({ state, onNavigate, onLaunchShow, onQuickSim, onSele
   ].sort((a, b) => b.rating - a.rating);
   const tvRank = allRatings.findIndex((r) => r.isPlayer) + 1;
   const closestRival = allRatings.find((r) => !r.isPlayer);
+  const counterThreat = rivals.find(
+    (r) => r.counterProgram && (r.counterProgram.targetWeek === state.week || r.counterProgram.targetWeek === state.week + 1)
+  );
 
   return (
     <div className="space-y-6">
@@ -142,6 +156,45 @@ export function OfficeView({ state, onNavigate, onLaunchShow, onQuickSim, onSele
         </div>
       </section>
 
+      {/* Rival Counter-Programming Alert */}
+      {counterThreat && counterThreat.counterProgram && (
+        <section className="rounded-lg border border-[#6E2D36] bg-[#1F1013] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <AlertTriangle className="h-4 w-4 text-[#F08A94] shrink-0 mt-0.5" />
+            <div className="min-w-0 text-xs">
+              <div className="font-semibold text-brand-ink">
+                {counterThreat.counterProgram.targetWeek === state.week
+                  ? `Counter-Programming Tonight · ${counterThreat.shortName} ${counterThreat.counterProgram.eventName}`
+                  : `Upcoming Threat (Wk ${counterThreat.counterProgram.targetWeek}) · ${counterThreat.shortName} ${counterThreat.counterProgram.eventName}`}
+              </div>
+              <p className="text-brand-muted mt-0.5">
+                {counterThreat.counterProgram.headlineMatch} · Target{' '}
+                <span className="font-mono-num text-[#F08A94]">
+                  {counterThreat.counterProgram.strength.toFixed(2)}★
+                </span>{' '}
+                to defend TV share.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('book')}
+              className="px-3 py-1.5 rounded-md bg-brand-accent text-brand-accent-ink text-xs font-semibold hover:bg-brand-accent-hover transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Stack Card
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('competition')}
+              className="px-3 py-1.5 rounded-md bg-brand-raised border border-brand-line text-xs text-brand-body hover:text-brand-ink transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Rival Intel
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* 4-Column Executive KPI Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 border border-brand-line rounded-lg bg-brand-surface divide-y lg:divide-y-0 lg:divide-x divide-brand-line">
         <div className="p-5">
@@ -191,8 +244,114 @@ export function OfficeView({ state, onNavigate, onLaunchShow, onQuickSim, onSele
 
       {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left 7 cols: Active Storylines & TV Rating Trend */}
+        {/* Left 7 cols: Road to PLE + GM Actions, Active Storylines & TV Rating Trend */}
         <div className="lg:col-span-7 space-y-6">
+          {/* Road to PLE & Weekly GM Front Office Actions */}
+          <section className="rounded-lg border border-brand-line bg-brand-surface p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-brand-line-subtle">
+              <div>
+                <h2 className="font-display text-xl font-bold tracking-wide text-brand-ink inline-flex items-center gap-2">
+                  <Flame className="h-4 w-4 text-brand-accent-text" />
+                  Road to {nextPpv ? nextPpv.name : 'Next PLE'}
+                </h2>
+                <p className="text-xs text-brand-muted">
+                  {nextPpv
+                    ? roadToPle.weeksUntil === 0
+                      ? 'PLE broadcast night is live — title & blowoff multipliers active.'
+                      : `${roadToPle.weeksUntil} week${roadToPle.weeksUntil === 1 ? '' : 's'} until ${nextPpv.name} · Est. +${roadToPle.projectedGateBonusPct}% gate & buyrate stakes`
+                    : 'Monthly Premium Live Event build-up tracker.'}
+                </p>
+              </div>
+              <div className="text-right font-mono-num">
+                <div className="text-sm font-semibold text-brand-accent-text">
+                  {roadToPle.readinessScore}% Ready
+                </div>
+                <div className="text-[11px] text-brand-dim">
+                  {roadToPle.hotFeudsReady} hot feud{roadToPle.hotFeudsReady === 1 ? '' : 's'} · {roadToPle.activeContenderShots} title shot{roadToPle.activeContenderShots === 1 ? '' : 's'}
+                </div>
+              </div>
+            </div>
+
+            <div className="h-1.5 w-full rounded-full bg-brand-track overflow-hidden">
+              <div
+                className="h-full rounded-full bg-brand-accent transition-all"
+                style={{ width: `${roadToPle.readinessScore}%` }}
+              />
+            </div>
+
+            {activeShots.length > 0 && (
+              <div className="rounded-md bg-brand-sidebar border border-brand-line-subtle px-3.5 py-2.5 space-y-1.5">
+                <div className="text-[11px] uppercase tracking-wider text-brand-accent-text font-medium flex items-center gap-1.5">
+                  <Trophy className="h-3.5 w-3.5" />
+                  Active #1 Contender Title Shots
+                </div>
+                <div className="space-y-1">
+                  {activeShots.slice(0, 3).map((shot) => {
+                    const holder = state.roster.find((w) => w.id === shot.wrestlerId);
+                    const belt = state.championships.find((c) => c.id === shot.championshipId);
+                    if (!holder || !belt) return null;
+                    return (
+                      <div key={shot.id} className="flex items-center justify-between gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => onSelectWrestler(holder.id)}
+                          className="text-brand-ink font-medium hover:text-brand-accent-text cursor-pointer truncate"
+                        >
+                          {holder.name}
+                        </button>
+                        <span className="text-brand-muted truncate">
+                          {belt.name} · <span className="text-brand-dim font-mono-num">Book title match for +3.8</span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-brand-ink inline-flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-brand-accent-text" />
+                  Weekly GM Executive Action
+                </span>
+                <span className="text-[11px] text-brand-dim font-mono-num">
+                  {gmActionUsedThisWeek ? 'Used this week' : '1 available (Wk ' + state.week + ')'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {GM_BACKSTAGE_ACTIONS.map((act) => {
+                  const pyroBooked = act.id === 'ple_pyro_upgrade' && Boolean(state.pleProductionBoost);
+                  const disabled = gmActionUsedThisWeek || pyroBooked || state.balance < act.cost;
+                  return (
+                    <button
+                      key={act.id}
+                      type="button"
+                      disabled={disabled || !onGmAction}
+                      onClick={() => onGmAction?.(act.id)}
+                      className={`text-left p-3 rounded-md border transition-colors ${
+                        pyroBooked
+                          ? 'bg-brand-elevated/60 border-brand-accent/60 text-brand-body cursor-default'
+                          : disabled
+                          ? 'bg-brand-canvas border-brand-line-subtle text-brand-dim opacity-65 cursor-not-allowed'
+                          : 'bg-brand-raised border-brand-line text-brand-ink hover:border-brand-accent cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold truncate">{act.label}</span>
+                        {pyroBooked && <ShieldCheck className="h-3.5 w-3.5 text-[#22A06B] shrink-0" />}
+                      </div>
+                      <div className="mt-1 text-[11px] text-brand-muted leading-snug">{act.summary}</div>
+                      <div className="mt-2 font-mono-num text-[11px] text-brand-accent-text">
+                        {pyroBooked ? 'Active for next PLE' : formatMoney(act.cost, true)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
           <section className="rounded-lg border border-brand-line bg-brand-surface p-5">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-brand-line-subtle">
               <h2 className="font-display text-xl font-bold tracking-wide text-brand-ink">
@@ -296,8 +455,18 @@ export function OfficeView({ state, onNavigate, onLaunchShow, onQuickSim, onSele
                   </div>
                 </div>
               </div>
-              <div className="mt-3 text-xs text-brand-body">
-                Match of the Night: <span className="text-brand-ink">{state.lastShowResult.matchOfTheNight}</span>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-brand-body">
+                <span>
+                  Match of the Night: <span className="text-brand-ink">{state.lastShowResult.matchOfTheNight}</span>
+                </span>
+                {state.lastShowResult.mvpWrestler && (
+                  <span>
+                    Show MVP:{' '}
+                    <span className="text-brand-accent-text font-medium">
+                      {state.lastShowResult.mvpWrestler.name}
+                    </span>
+                  </span>
+                )}
               </div>
               {state.lastShowResult.pressReactions && state.lastShowResult.pressReactions.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-brand-line-subtle space-y-1.5">

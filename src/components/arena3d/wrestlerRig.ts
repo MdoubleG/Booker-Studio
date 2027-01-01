@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import {
   ActorTargetState,
-  ARENA_FLOOR_Y,
   RefereeTargetState,
   resolveWrestlerBuild,
   RING_MAT_Y,
   WrestlerBuildSpec,
   WrestlerPoseId,
 } from '../../game/arena3dDirector';
+import { getArenaSurfaceY } from '../../game/mixamoClipAdapter';
 import { Wrestler } from '../../game/types';
 import { BoneName, createSkinnedBody } from './skinnedHumanoid';
 import { getWrestlingClips } from './wrestlingClips';
@@ -726,12 +726,14 @@ function playPoseClip(rig: WrestlerRig, nextPose: WrestlerPoseId) {
   rig.activePose = nextPose;
 }
 
-function updateGroundedShadow(rig: WrestlerRig) {
-  const inRingFootprint =
-    Math.abs(rig.root.position.x) <= 3.1 && Math.abs(rig.root.position.z) <= 3.1;
-  const surfaceY = inRingFootprint ? RING_MAT_Y : ARENA_FLOOR_Y;
+function updateGroundedShadow(rig: WrestlerRig, currentMatSurfaceY: number = RING_MAT_Y) {
+  const surfaceY = getArenaSurfaceY(
+    rig.root.position.x,
+    rig.root.position.z,
+    currentMatSurfaceY
+  );
   const clearance = Math.max(0, rig.root.position.y - surfaceY);
-  rig.shadowMesh.position.y = surfaceY - rig.root.position.y + 0.015;
+  rig.shadowMesh.position.y = surfaceY - rig.root.position.y + 0.012;
   const scale = Math.max(0.55, 1 - clearance * 0.16);
   rig.shadowMesh.scale.setScalar(scale);
   rig.shadowMat.opacity = Math.max(0.18, 0.72 - clearance * 0.2);
@@ -741,11 +743,19 @@ export function updateWrestlerRig(
   rig: WrestlerRig,
   target: ActorTargetState,
   _timeSec: number,
-  dt: number
+  dt: number,
+  currentMatSurfaceY: number = RING_MAT_Y
 ) {
   const k = 11.5;
+  const surfaceY = getArenaSurfaceY(target.position.x, target.position.z, currentMatSurfaceY);
+  const lift = Math.max(0, target.position.y - RING_MAT_Y);
+  const targetY =
+    Math.abs(target.position.x) <= 3.025 && Math.abs(target.position.z) <= 3.025
+      ? surfaceY + lift
+      : Math.max(surfaceY, target.position.y);
+
   rig.root.position.x = THREE.MathUtils.damp(rig.root.position.x, target.position.x, k, dt);
-  rig.root.position.y = THREE.MathUtils.damp(rig.root.position.y, target.position.y, k, dt);
+  rig.root.position.y = THREE.MathUtils.damp(rig.root.position.y, targetY, k, dt);
   rig.root.position.z = THREE.MathUtils.damp(rig.root.position.z, target.position.z, k, dt);
 
   let dy = target.yaw - rig.root.rotation.y;
@@ -755,7 +765,7 @@ export function updateWrestlerRig(
 
   playPoseClip(rig, target.pose);
   rig.mixer.update(dt);
-  updateGroundedShadow(rig);
+  updateGroundedShadow(rig, currentMatSurfaceY);
 
   rig.entranceGearGroup.visible = target.wearsEntranceGear;
   rig.micProp.visible = target.hasMic;
@@ -770,14 +780,21 @@ export function updateRefereeRig(
   rig: WrestlerRig,
   target: RefereeTargetState,
   _timeSec: number,
-  dt: number
+  dt: number,
+  currentMatSurfaceY: number = RING_MAT_Y
 ) {
   rig.root.visible = target.visible;
   if (!target.visible) return;
 
   const k = 10.5;
+  const surfaceY = getArenaSurfaceY(target.position.x, target.position.z, currentMatSurfaceY);
+  const targetY =
+    Math.abs(target.position.x) <= 3.025 && Math.abs(target.position.z) <= 3.025
+      ? surfaceY + Math.max(0, target.position.y - RING_MAT_Y)
+      : Math.max(surfaceY, target.position.y);
+
   rig.root.position.x = THREE.MathUtils.damp(rig.root.position.x, target.position.x, k, dt);
-  rig.root.position.y = THREE.MathUtils.damp(rig.root.position.y, target.position.y, k, dt);
+  rig.root.position.y = THREE.MathUtils.damp(rig.root.position.y, targetY, k, dt);
   rig.root.position.z = THREE.MathUtils.damp(rig.root.position.z, target.position.z, k, dt);
 
   let dy = target.yaw - rig.root.rotation.y;
@@ -787,7 +804,7 @@ export function updateRefereeRig(
 
   playPoseClip(rig, target.pose);
   rig.mixer.update(dt);
-  updateGroundedShadow(rig);
+  updateGroundedShadow(rig, currentMatSurfaceY);
 }
 
 export function disposeWrestlerRig(rig: WrestlerRig) {

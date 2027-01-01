@@ -3,7 +3,7 @@ import { clampInsideRing, RING_SAFE_HALF_EXTENT } from './mixamoClipAdapter';
 import type { WrestlerAnimState } from './wrestlerAnimationController';
 
 export const MIN_STANDING_SEPARATION = 0.88;
-export const MIN_GRAPPLE_SEPARATION = 0.46;
+export const MIN_GRAPPLE_SEPARATION = 0.56;
 
 const CLOSE_CONTACT_POSES = new Set<WrestlerPoseId>([
   'lockup',
@@ -17,10 +17,20 @@ const CLOSE_CONTACT_POSES = new Set<WrestlerPoseId>([
   'mat_sell',
 ]);
 
-const REACTION_POSES = new Set<WrestlerPoseId>([
-  'stagger_hit',
-  'lifted_victim',
+const PIN_GROUND_POSES = new Set<WrestlerPoseId>([
+  'pin_cover',
+  'submission_hold',
+  'mat_sell',
 ]);
+
+const RAMP_POSES = new Set<WrestlerPoseId>([
+  'walk_ramp',
+  'cash_in_sprint',
+]);
+
+function isOutsideRingBounds(z: number, ringHalfExtent: number): boolean {
+  return Math.abs(z) > ringHalfExtent + 0.6;
+}
 
 export interface WrestlerAnimSelection {
   state: WrestlerAnimState;
@@ -151,6 +161,7 @@ export interface CoordinatedActorsResult {
  * Coordinates actors during live matches so wrestlers:
  * - Never overlap or collapse into the same coordinate.
  * - Stay strictly inside the squared-circle ring ropes when inside the ring.
+ * - Leave entrance ramp / stage actors (`|z| > ringHalfExtent + 0.6`) untouched.
  * - Face each other naturally during close exchanges while preserving rope-run & climb headings.
  *
  * Pure function: returns shallow-cloned actor states without mutating input frame.
@@ -178,10 +189,15 @@ export function coordinateMatchActors(
       const b = next[j];
       // Only enforce ring separation when both wrestlers are roughly at mat elevation (skip ramp entrances & aerials)
       if (Math.abs(a.position.y - b.position.y) > 0.65) continue;
-      if (a.position.z > ringHalfExtent + 0.6 || b.position.z > ringHalfExtent + 0.6) continue;
+      if (isOutsideRingBounds(a.position.z, ringHalfExtent) || isOutsideRingBounds(b.position.z, ringHalfExtent)) continue;
 
       const isClose = CLOSE_CONTACT_POSES.has(a.pose) || CLOSE_CONTACT_POSES.has(b.pose);
-      const minSep = isClose ? MIN_GRAPPLE_SEPARATION : MIN_STANDING_SEPARATION;
+      const isGroundCover = PIN_GROUND_POSES.has(a.pose) && PIN_GROUND_POSES.has(b.pose);
+      const minSep = isGroundCover
+        ? 0.52
+        : isClose
+          ? MIN_GRAPPLE_SEPARATION
+          : MIN_STANDING_SEPARATION;
 
       let dx = b.position.x - a.position.x;
       let dz = b.position.z - a.position.z;
@@ -205,9 +221,9 @@ export function coordinateMatchActors(
     }
   }
 
-  // Clamp wrestlers inside the ring ropes (leave entrance ramp actors outside z > ringHalfExtent + 0.6 untouched)
+  // Clamp wrestlers inside the ring ropes (leave entrance ramp & stage actors outside |z| > ringHalfExtent + 0.6 untouched)
   for (const actor of next) {
-    if (actor.position.z <= ringHalfExtent + 0.6 && actor.pose !== 'walk_ramp' && actor.pose !== 'cash_in_sprint') {
+    if (!isOutsideRingBounds(actor.position.z, ringHalfExtent) && !RAMP_POSES.has(actor.pose)) {
       const c = clampInsideRing(actor.position.x, actor.position.z, ringHalfExtent);
       if (c.clamped) {
         actor.position.x = c.x;
@@ -230,8 +246,8 @@ export function coordinateMatchActors(
       p === 'ladder_climb';
 
     const bothInRing =
-      a.position.z <= ringHalfExtent + 0.3 &&
-      b.position.z <= ringHalfExtent + 0.3;
+      Math.abs(a.position.z) <= ringHalfExtent + 0.3 &&
+      Math.abs(b.position.z) <= ringHalfExtent + 0.3;
 
     if (bothInRing) {
       const dx = b.position.x - a.position.x;

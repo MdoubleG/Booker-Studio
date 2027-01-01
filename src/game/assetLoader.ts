@@ -19,6 +19,33 @@ export class AssetLoaderManager {
   private static gltfLoader = new GLTFLoader();
   private static fbxLoader = new FBXLoader();
   private static cache = new Map<string, Promise<any>>();
+  private static fbxWarnSuppressDepth = 0;
+  private static origConsoleWarn: typeof console.warn | null = null;
+
+  private static pushFbxWarnFilter(): void {
+    if (this.fbxWarnSuppressDepth === 0) {
+      const orig = console.warn.bind(console);
+      this.origConsoleWarn = orig;
+      console.warn = (...args: unknown[]) => {
+        if (
+          typeof args[0] === 'string' &&
+          args[0].includes('THREE.FBXLoader: Vertex has more than 4 skinning weights')
+        ) {
+          return;
+        }
+        orig(...args);
+      };
+    }
+    this.fbxWarnSuppressDepth++;
+  }
+
+  private static popFbxWarnFilter(): void {
+    this.fbxWarnSuppressDepth = Math.max(0, this.fbxWarnSuppressDepth - 1);
+    if (this.fbxWarnSuppressDepth === 0 && this.origConsoleWarn) {
+      console.warn = this.origConsoleWarn;
+      this.origConsoleWarn = null;
+    }
+  }
 
   /**
    * Loads a GLB/GLTF model with caching, progress tracking, and error handling.
@@ -74,15 +101,18 @@ export class AssetLoaderManager {
     }
 
     const promise = new Promise<THREE.Group>((resolve, reject) => {
+      this.pushFbxWarnFilter();
       this.fbxLoader.load(
         url,
         (object) => {
+          this.popFbxWarnFilter();
           resolve(object);
         },
         (progress) => {
           if (onProgress) onProgress(progress);
         },
         (error) => {
+          this.popFbxWarnFilter();
           console.error(`[AssetLoader] Failed to load FBX from ${url}:`, error);
           reject(error);
         }
@@ -138,15 +168,6 @@ export class AssetLoaderManager {
     if (animations.length > 0 && bones.size === 0) {
       warnings.push(`Asset "${assetName}" contains ${animations.length} animation clips but no bone hierarchy was found.`);
     }
-
-    console.info(`[AssetDiagnostic] Asset "${assetName}" inspected:`, {
-      meshCount,
-      skinnedMeshCount,
-      boneCount: bones.size,
-      animationClipCount: animations.length,
-      animationClipNames,
-      warnings,
-    });
 
     return {
       name: assetName,

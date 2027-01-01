@@ -332,11 +332,11 @@ export function getInitialRoster(promotionId: PromotionId): {
 
     const defaultCard: BookedSegment[] = [
       { id: 'seg_1', type: 'promo', promoType: 'in_ring_confrontation', title: 'Opening Promo: CM Punk & Drew McIntyre Clash', participantIds: ['raw_punk', 'raw_drew'], matchType: 'singles', championshipId: null, storylineId: 's_punk_drew', winnerIds: ['raw_punk'], finish: 'clean_pin', roadAgentFocus: 'storytelling', plannedMinutes: 12, isMainEvent: false },
-      { id: 'seg_2', type: 'match', title: 'Intercontinental Defense: Bron Breakker vs. Sheamus', participantIds: ['raw_bron', 'raw_sheamus'], matchType: 'singles', championshipId: 'c_raw_ic', storylineId: null, winnerIds: ['raw_bron'], finish: 'clean_pin', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 13, isMainEvent: false },
-      { id: 'seg_3', type: 'match', title: 'Women’s World Title: Rhea Ripley vs. Iyo Sky', participantIds: ['raw_rhea', 'raw_iyo'], matchType: 'singles', championshipId: 'c_raw_women', storylineId: null, winnerIds: ['raw_rhea'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 15, isMainEvent: false },
-      { id: 'seg_4', type: 'match', title: 'World Tag Titles: Bálor & McDonagh vs. Jey Uso & Sami Zayn', participantIds: ['raw_finn', 'raw_jd', 'raw_jey', 'raw_sami'], matchType: 'tag', championshipId: 'c_raw_tag', storylineId: null, winnerIds: ['raw_finn', 'raw_jd'], finish: 'interference', roadAgentFocus: 'protect_loser', plannedMinutes: 16, isMainEvent: false },
+      { id: 'seg_2', type: 'match', title: 'Women’s Showcase: Rhea Ripley vs. Iyo Sky', participantIds: ['raw_rhea', 'raw_iyo'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['raw_rhea'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 14, isMainEvent: false },
+      { id: 'seg_3', type: 'match', title: 'Tag Team Grudge: Bálor & McDonagh vs. Jey Uso & Sami Zayn', participantIds: ['raw_finn', 'raw_jd', 'raw_jey', 'raw_sami'], matchType: 'tag', championshipId: null, storylineId: null, winnerIds: ['raw_finn', 'raw_jd'], finish: 'interference', roadAgentFocus: 'protect_loser', plannedMinutes: 15, isMainEvent: false },
+      { id: 'seg_4', type: 'match', title: 'Heavyweight Collision: Damian Priest vs. Bronson Reed', participantIds: ['raw_priest', 'raw_bronson'], matchType: 'no_dq', championshipId: null, storylineId: null, winnerIds: ['raw_priest'], finish: 'clean_pin', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 15, isMainEvent: false },
       { id: 'seg_5', type: 'promo', promoType: 'contract_signing', title: 'Contract Signing: Gunther & Seth Rollins', participantIds: ['raw_gunther', 'raw_seth'], matchType: 'singles', championshipId: null, storylineId: 's_gunther_seth', winnerIds: ['raw_gunther'], finish: 'clean_pin', roadAgentFocus: 'storytelling', plannedMinutes: 11, isMainEvent: false },
-      { id: 'seg_6', type: 'match', title: 'Main Event: Damian Priest vs. Bronson Reed', participantIds: ['raw_priest', 'raw_bronson'], matchType: 'no_dq', championshipId: null, storylineId: null, winnerIds: ['raw_priest'], finish: 'clean_pin', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 19, isMainEvent: true },
+      { id: 'seg_6', type: 'match', title: 'Main Event — Intercontinental Championship: Bron Breakker vs. Sheamus', participantIds: ['raw_bron', 'raw_sheamus'], matchType: 'singles', championshipId: 'c_raw_ic', storylineId: null, winnerIds: ['raw_bron'], finish: 'clean_pin', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 19, isMainEvent: true },
     ];
 
     return { roster, championships, storylines, chemistry, inbox, defaultCard };
@@ -421,11 +421,11 @@ export function getInitialRoster(promotionId: PromotionId): {
 
     const defaultCard: BookedSegment[] = [
       { id: 'seg_1', type: 'promo', promoType: 'contract_signing', title: 'Contract Signing: Cody Rhodes & Kevin Owens', participantIds: ['sd_cody', 'sd_ko'], matchType: 'singles', championshipId: null, storylineId: 's_cody_ko', winnerIds: ['sd_ko'], finish: 'clean_pin', roadAgentFocus: 'storytelling', plannedMinutes: 12, isMainEvent: false },
-      { id: 'seg_2', type: 'match', title: 'US Title Clash: Shinsuke Nakamura vs. Andrade', participantIds: ['sd_nakamura', 'sd_andrade'], matchType: 'singles', championshipId: 'c_sd_us', storylineId: null, winnerIds: ['sd_nakamura'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 13, isMainEvent: false },
-      { id: 'seg_3', type: 'match', title: 'WWE Women’s Title: Tiffany Stratton vs. Bayley', participantIds: ['sd_tiffany', 'sd_bayley'], matchType: 'singles', championshipId: 'c_sd_women', storylineId: null, winnerIds: ['sd_tiffany'], finish: 'clean_pin', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 14, isMainEvent: false },
-      { id: 'seg_4', type: 'match', title: 'WWE Tag Titles: #DIY vs. Rey Mysterio & Jimmy Uso', participantIds: ['sd_gargano', 'sd_ciampa', 'sd_rey', 'sd_jimmy'], matchType: 'tag', championshipId: 'c_sd_tag', storylineId: null, winnerIds: ['sd_gargano', 'sd_ciampa'], finish: 'roll_up', roadAgentFocus: 'protect_loser', plannedMinutes: 16, isMainEvent: false },
+      { id: 'seg_2', type: 'match', title: 'Women’s Showcase: Tiffany Stratton vs. Bayley', participantIds: ['sd_tiffany', 'sd_bayley'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['sd_tiffany'], finish: 'clean_pin', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 14, isMainEvent: false },
+      { id: 'seg_3', type: 'match', title: 'Tag Team Showcase: #DIY vs. Rey Mysterio & Jimmy Uso', participantIds: ['sd_gargano', 'sd_ciampa', 'sd_rey', 'sd_jimmy'], matchType: 'tag', championshipId: null, storylineId: null, winnerIds: ['sd_gargano', 'sd_ciampa'], finish: 'roll_up', roadAgentFocus: 'protect_loser', plannedMinutes: 15, isMainEvent: false },
+      { id: 'seg_4', type: 'match', title: 'Grudge Match: Randy Orton vs. Jacob Fatu', participantIds: ['sd_orton', 'sd_jacob'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['sd_jacob'], finish: 'interference', roadAgentFocus: 'workrate', plannedMinutes: 16, isMainEvent: false },
       { id: 'seg_5', type: 'promo', promoType: 'in_ring_confrontation', title: 'Face-Off: Roman Reigns & Solo Sikoa', participantIds: ['sd_roman', 'sd_solo'], matchType: 'singles', championshipId: null, storylineId: 's_bloodline', winnerIds: ['sd_roman'], finish: 'clean_pin', roadAgentFocus: 'storytelling', plannedMinutes: 11, isMainEvent: false },
-      { id: 'seg_6', type: 'match', title: 'Main Event: Randy Orton vs. Jacob Fatu', participantIds: ['sd_orton', 'sd_jacob'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['sd_jacob'], finish: 'interference', roadAgentFocus: 'workrate', plannedMinutes: 19, isMainEvent: true },
+      { id: 'seg_6', type: 'match', title: 'Main Event — United States Championship: Shinsuke Nakamura vs. LA Knight', participantIds: ['sd_nakamura', 'sd_laknight'], matchType: 'singles', championshipId: 'c_sd_us', storylineId: 's_laknight_nakamura', winnerIds: ['sd_nakamura'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 19, isMainEvent: true },
     ];
 
     return { roster, championships, storylines, chemistry, inbox, defaultCard };
@@ -510,11 +510,11 @@ export function getInitialRoster(promotionId: PromotionId): {
 
   const defaultCard: BookedSegment[] = [
     { id: 'seg_1', type: 'promo', promoType: 'pipebomb', title: 'Unscripted Mic: MJF Addresses the Locker Room', participantIds: ['aew_mjf'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['aew_mjf'], finish: 'clean_pin', roadAgentFocus: 'storytelling', plannedMinutes: 10, isMainEvent: false },
-    { id: 'seg_2', type: 'match', title: 'International Title: Konosuke Takeshita vs. Orange Cassidy', participantIds: ['aew_takeshita', 'aew_orange'], matchType: 'singles', championshipId: 'c_aew_intl', storylineId: null, winnerIds: ['aew_takeshita'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 15, isMainEvent: false },
-    { id: 'seg_3', type: 'match', title: 'AEW Women’s World Title: Toni Storm vs. Mercedes Moné', participantIds: ['aew_toni', 'aew_mercedes'], matchType: 'singles', championshipId: 'c_aew_women', storylineId: null, winnerIds: ['aew_toni'], finish: 'roll_up', roadAgentFocus: 'workrate', plannedMinutes: 14, isMainEvent: false },
-    { id: 'seg_4', type: 'match', title: 'Tag Team Showcase: The Young Bucks vs. Adam Copeland & Samoa Joe', participantIds: ['aew_matt', 'aew_nick', 'aew_copeland', 'aew_joe'], matchType: 'tag', championshipId: 'c_aew_tag', storylineId: null, winnerIds: ['aew_matt', 'aew_nick'], finish: 'interference', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 15, isMainEvent: false },
+    { id: 'seg_2', type: 'match', title: 'Women’s Marquee: Toni Storm vs. Mercedes Moné', participantIds: ['aew_toni', 'aew_mercedes'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['aew_toni'], finish: 'roll_up', roadAgentFocus: 'workrate', plannedMinutes: 14, isMainEvent: false },
+    { id: 'seg_3', type: 'match', title: 'Tag Team Showcase: The Young Bucks vs. Adam Copeland & Samoa Joe', participantIds: ['aew_matt', 'aew_nick', 'aew_copeland', 'aew_joe'], matchType: 'tag', championshipId: null, storylineId: null, winnerIds: ['aew_matt', 'aew_nick'], finish: 'interference', roadAgentFocus: 'crowd_pleaser', plannedMinutes: 15, isMainEvent: false },
+    { id: 'seg_4', type: 'match', title: 'Dream Bout: Will Ospreay vs. Kazuchika Okada', participantIds: ['aew_ospreay', 'aew_okada'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['aew_ospreay'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 18, isMainEvent: false },
     { id: 'seg_5', type: 'promo', promoType: 'contract_signing', title: 'Contract Signing: Swerve Strickland & Hangman Page', participantIds: ['aew_swerve', 'aew_hangman'], matchType: 'singles', championshipId: null, storylineId: 's_swerve_hangman', winnerIds: ['aew_hangman'], finish: 'clean_pin', roadAgentFocus: 'storytelling', plannedMinutes: 11, isMainEvent: false },
-    { id: 'seg_6', type: 'match', title: 'Main Event: Will Ospreay vs. Kazuchika Okada', participantIds: ['aew_ospreay', 'aew_okada'], matchType: 'singles', championshipId: null, storylineId: null, winnerIds: ['aew_ospreay'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 22, isMainEvent: true },
+    { id: 'seg_6', type: 'match', title: 'Main Event — International Championship: Konosuke Takeshita vs. Orange Cassidy', participantIds: ['aew_takeshita', 'aew_orange'], matchType: 'singles', championshipId: 'c_aew_intl', storylineId: null, winnerIds: ['aew_takeshita'], finish: 'clean_pin', roadAgentFocus: 'workrate', plannedMinutes: 19, isMainEvent: true },
   ];
 
   return { roster, championships, storylines, chemistry, inbox, defaultCard };
@@ -702,6 +702,30 @@ export function createInitialRivals(playerPromotionId: PromotionId): RivalPromot
       ],
       recentHeadline: 'Gunther retains the World Heavyweight Title before a packed MSG crowd.',
       momentumTrend: 'rising',
+      weeklyWinsVsPlayer: 0,
+      weeklyLossesVsPlayer: 0,
+      recentShowRatings: [4.0, 4.25, 4.25],
+      counterProgram: null,
+      roster: [
+        { name: 'CM Punk', alignment: 'face', role: 'Main Event', popularity: 94, momentum: 90, style: 'Technician' },
+        { name: 'Gunther', alignment: 'heel', role: 'Main Event', popularity: 91, momentum: 92, style: 'Striker' },
+        { name: 'Seth Rollins', alignment: 'face', role: 'Main Event', popularity: 93, momentum: 86, style: 'Showman' },
+        { name: 'Drew McIntyre', alignment: 'heel', role: 'Main Event', popularity: 90, momentum: 88, style: 'Brawler' },
+        { name: 'Rhea Ripley', alignment: 'face', role: 'Women’s Ace', popularity: 93, momentum: 91, style: 'Powerhouse' },
+        { name: 'Jey Uso', alignment: 'face', role: 'Upper Midcard', popularity: 89, momentum: 87, style: 'High Flyer' },
+        { name: 'Bron Breakker', alignment: 'heel', role: 'Upper Midcard', popularity: 83, momentum: 89, style: 'Powerhouse' },
+        { name: 'Liv Morgan', alignment: 'heel', role: 'Women’s Ace', popularity: 85, momentum: 84, style: 'Showman' },
+      ],
+      titles: [
+        { id: 'rt_raw_world', name: 'World Heavyweight Championship', division: 'world', holder: 'Gunther', prestige: 95, defenses: 5, wonWeek: -16 },
+        { id: 'rt_raw_ic', name: 'Intercontinental Championship', division: 'secondary', holder: 'Bron Breakker', prestige: 86, defenses: 3, wonWeek: -8 },
+        { id: 'rt_raw_women', name: 'Women’s World Championship', division: 'women', holder: 'Rhea Ripley', prestige: 91, defenses: 4, wonWeek: -10 },
+      ],
+      megaFeuds: [
+        { id: 'rmf_raw_1', title: 'Bad Blood Encore', stars: ['CM Punk', 'Drew McIntyre'], heat: 82, blowoffWeek: 4, active: true },
+        { id: 'rmf_raw_2', title: 'The Sacred Mat vs. The Visionary', stars: ['Gunther', 'Seth Rollins'], heat: 74, blowoffWeek: 4, active: true },
+        { id: 'rmf_raw_3', title: 'Revenge Tour Reckoning', stars: ['Rhea Ripley', 'Liv Morgan'], heat: 78, blowoffWeek: 8, active: true },
+      ],
     },
     wwe_sd: {
       id: 'wwe_sd',
@@ -726,6 +750,30 @@ export function createInitialRivals(playerPromotionId: PromotionId): RivalPromot
       ],
       recentHeadline: 'Cody Rhodes and Roman Reigns spark record Friday night viewership.',
       momentumTrend: 'rising',
+      weeklyWinsVsPlayer: 0,
+      weeklyLossesVsPlayer: 0,
+      recentShowRatings: [4.0, 4.25, 4.25],
+      counterProgram: null,
+      roster: [
+        { name: 'Roman Reigns', alignment: 'face', role: 'Main Event', popularity: 98, momentum: 90, style: 'Powerhouse' },
+        { name: 'Cody Rhodes', alignment: 'face', role: 'Main Event', popularity: 96, momentum: 92, style: 'Showman' },
+        { name: 'Randy Orton', alignment: 'face', role: 'Main Event', popularity: 92, momentum: 84, style: 'Technician' },
+        { name: 'Kevin Owens', alignment: 'heel', role: 'Main Event', popularity: 87, momentum: 86, style: 'Brawler' },
+        { name: 'LA Knight', alignment: 'face', role: 'Upper Midcard', popularity: 88, momentum: 83, style: 'Showman' },
+        { name: 'Jacob Fatu', alignment: 'heel', role: 'Upper Midcard', popularity: 82, momentum: 89, style: 'Brawler' },
+        { name: 'Tiffany Stratton', alignment: 'face', role: 'Women’s Ace', popularity: 85, momentum: 91, style: 'High Flyer' },
+        { name: 'Charlotte Flair', alignment: 'heel', role: 'Women’s Ace', popularity: 88, momentum: 84, style: 'Technician' },
+      ],
+      titles: [
+        { id: 'rt_sd_world', name: 'Undisputed WWE Championship', division: 'world', holder: 'Cody Rhodes', prestige: 98, defenses: 6, wonWeek: -24 },
+        { id: 'rt_sd_us', name: 'WWE United States Championship', division: 'secondary', holder: 'Shinsuke Nakamura', prestige: 84, defenses: 2, wonWeek: -6 },
+        { id: 'rt_sd_women', name: 'WWE Women’s Championship', division: 'women', holder: 'Tiffany Stratton', prestige: 88, defenses: 2, wonWeek: -4 },
+      ],
+      megaFeuds: [
+        { id: 'rmf_sd_1', title: 'Broken Trust & Gold', stars: ['Cody Rhodes', 'Kevin Owens'], heat: 80, blowoffWeek: 4, active: true },
+        { id: 'rmf_sd_2', title: 'Tribal Combat Reckoning', stars: ['Roman Reigns', 'Jacob Fatu'], heat: 84, blowoffWeek: 4, active: true },
+        { id: 'rmf_sd_3', title: 'Tiffy Time vs. The Queen', stars: ['Tiffany Stratton', 'Charlotte Flair'], heat: 72, blowoffWeek: 8, active: true },
+      ],
     },
     aew: {
       id: 'aew',
@@ -750,6 +798,30 @@ export function createInitialRivals(playerPromotionId: PromotionId): RivalPromot
       ],
       recentHeadline: 'Will Ospreay and Kazuchika Okada steal Dynamite with a 4.5★ sprint.',
       momentumTrend: 'rising',
+      weeklyWinsVsPlayer: 0,
+      weeklyLossesVsPlayer: 0,
+      recentShowRatings: [4.25, 4.25, 4.5],
+      counterProgram: null,
+      roster: [
+        { name: 'Will Ospreay', alignment: 'face', role: 'Main Event', popularity: 90, momentum: 92, style: 'High Flyer' },
+        { name: 'Jon Moxley', alignment: 'heel', role: 'Main Event', popularity: 90, momentum: 89, style: 'Brawler' },
+        { name: 'Kenny Omega', alignment: 'face', role: 'Main Event', popularity: 92, momentum: 86, style: 'Striker' },
+        { name: 'MJF', alignment: 'heel', role: 'Main Event', popularity: 91, momentum: 85, style: 'Technician' },
+        { name: 'Swerve Strickland', alignment: 'face', role: 'Main Event', popularity: 88, momentum: 87, style: 'Showman' },
+        { name: 'Kazuchika Okada', alignment: 'heel', role: 'Upper Midcard', popularity: 88, momentum: 84, style: 'Technician' },
+        { name: 'Toni Storm', alignment: 'face', role: 'Women’s Ace', popularity: 85, momentum: 89, style: 'Showman' },
+        { name: 'Mercedes Moné', alignment: 'heel', role: 'Women’s Ace', popularity: 87, momentum: 87, style: 'Showman' },
+      ],
+      titles: [
+        { id: 'rt_aew_world', name: 'AEW World Championship', division: 'world', holder: 'Jon Moxley', prestige: 93, defenses: 4, wonWeek: -10 },
+        { id: 'rt_aew_intl', name: 'AEW International Championship', division: 'secondary', holder: 'Konosuke Takeshita', prestige: 84, defenses: 3, wonWeek: -7 },
+        { id: 'rt_aew_women', name: 'AEW Women’s World Championship', division: 'women', holder: 'Toni Storm', prestige: 86, defenses: 2, wonWeek: -5 },
+      ],
+      megaFeuds: [
+        { id: 'rmf_aew_1', title: 'Ashes of the House', stars: ['Swerve Strickland', 'Hangman Adam Page'], heat: 84, blowoffWeek: 4, active: true },
+        { id: 'rmf_aew_2', title: 'Best Bout Showdown', stars: ['Will Ospreay', 'Kazuchika Okada'], heat: 81, blowoffWeek: 4, active: true },
+        { id: 'rmf_aew_3', title: 'Timeless vs. The CEO', stars: ['Toni Storm', 'Mercedes Moné'], heat: 77, blowoffWeek: 8, active: true },
+      ],
     },
   };
 

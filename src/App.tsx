@@ -15,7 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  applyStorylineTwist,
   autoBookShow,
+  bookStorylineSegmentToCard,
   createCustomChampionship,
   createCustomMatchType,
   createCustomWrestler,
@@ -24,10 +26,12 @@ import {
   endStoryline,
   getCurrentShow,
   negotiateContract,
+  performGmBackstageAction,
   quickSimWeeks,
   randomizeSegment,
   releaseWrestler,
   resolveInboxDecision,
+  setStorylineExtendedRun,
   signFreeAgent,
   updateGameSettings,
   updateWrestler,
@@ -66,6 +70,7 @@ import { FinancesView } from './components/FinancesView';
 import { InboxView } from './components/InboxView';
 import { LiveShowModal } from './components/LiveShowModal';
 import { PauseMenuModal } from './components/PauseMenuModal';
+import { WrestlerProfileView } from './components/WrestlerProfileView';
 
 const CenaRigTestStage = lazy(() =>
   import('./components/CenaRigTestStage').then((m) => ({ default: m.CenaRigTestStage }))
@@ -103,6 +108,7 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState>(() => initialSave ?? createInitialState('wwe_raw'));
   const [savedSnapshot, setSavedSnapshot] = useState<GameState | null>(initialSave);
   const [view, setView] = useState<NavView>('office');
+  const [previousView, setPreviousView] = useState<NavView>('roster');
   const [selectedWrestlerId, setSelectedWrestlerId] = useState<string | null>(null);
   const [liveShowOpen, setLiveShowOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
@@ -156,12 +162,24 @@ export default function App() {
       const fresh = createInitialState(promotionId);
       commitState(fresh);
       setView('office');
+      setPreviousView('roster');
       setSelectedWrestlerId(null);
       setPauseOpen(false);
       setScreen('playing');
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     },
     [commitState]
+  );
+
+  const openWrestlerProfile = useCallback(
+    (wrestlerId: string) => {
+      if (view !== 'wrestler_profile') {
+        setPreviousView(view);
+      }
+      setSelectedWrestlerId(wrestlerId);
+      setView('wrestler_profile');
+    },
+    [view]
   );
 
   const handleContinue = useCallback(() => {
@@ -256,7 +274,7 @@ export default function App() {
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Primary navigation">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-            const active = view === id;
+            const active = view === id || (view === 'wrestler_profile' && id === previousView);
             return (
               <button
                 key={id}
@@ -325,7 +343,7 @@ export default function App() {
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
               {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-                const active = view === id;
+                const active = view === id || (view === 'wrestler_profile' && id === previousView);
                 return (
                   <button
                     key={id}
@@ -413,18 +431,63 @@ export default function App() {
               onNavigate={setView}
               onLaunchShow={handleLaunchShow}
               onQuickSim={handleQuickSim}
-              onSelectWrestler={(id) => {
-                setSelectedWrestlerId(id);
-                setView('roster');
+              onGmAction={(actionId) => {
+                const res = performGmBackstageAction(gameState, actionId);
+                if (res.ok) {
+                  commitState(res.state);
+                }
+                notify(res.message);
               }}
+              onSelectWrestler={openWrestlerProfile}
             />
           )}
 
           {view === 'roster' && (
             <RosterView
               state={gameState}
-              selectedWrestlerId={selectedWrestlerId}
-              onSelectWrestler={setSelectedWrestlerId}
+              onSelectWrestler={openWrestlerProfile}
+              onCreateWrestler={(input) => {
+                const res = createCustomWrestler(gameState, input);
+                if (res.ok) {
+                  commitState(res.state);
+                  notify(res.message);
+                }
+                return { ok: res.ok, message: res.message };
+              }}
+              onCreateFaction={(input) => {
+                const res = createFaction(gameState, input);
+                if (res.ok) {
+                  commitState(res.state);
+                  notify(res.message);
+                }
+                return { ok: res.ok, message: res.message };
+              }}
+              onToggleFactionActive={(factionId, active) => {
+                commitState(updateFaction(gameState, factionId, { active }));
+                notify(active ? 'Unit reactivated.' : 'Unit disbanded.');
+              }}
+              onDeleteFaction={(factionId) => {
+                commitState(deleteFaction(gameState, factionId));
+                notify('Unit removed.');
+              }}
+            />
+          )}
+
+          {view === 'wrestler_profile' && selectedWrestlerId && (
+            <WrestlerProfileView
+              state={gameState}
+              wrestlerId={selectedWrestlerId}
+              backLabel={
+                previousView === 'storylines'
+                  ? 'Back to Storylines'
+                  : previousView === 'championships'
+                  ? 'Back to Championships'
+                  : previousView === 'office'
+                  ? 'Back to Office'
+                  : 'Back to Roster'
+              }
+              onBack={() => setView(previousView === 'wrestler_profile' ? 'roster' : previousView)}
+              onSelectWrestler={(id) => setSelectedWrestlerId(id)}
               onUpdateWrestler={(id: string, changes: Partial<Pick<Wrestler, 'push' | 'alignment' | 'resting'>>) => {
                 commitState(updateWrestler(gameState, id, changes));
                 notify('Roster update saved.');
@@ -453,33 +516,10 @@ export default function App() {
                 if (res.ok) {
                   commitState(res.state);
                   setSelectedWrestlerId(null);
+                  setView('roster');
                   notify(res.message);
                 }
                 return { ok: res.ok, message: res.message };
-              }}
-              onCreateWrestler={(input) => {
-                const res = createCustomWrestler(gameState, input);
-                if (res.ok) {
-                  commitState(res.state);
-                  notify(res.message);
-                }
-                return { ok: res.ok, message: res.message };
-              }}
-              onCreateFaction={(input) => {
-                const res = createFaction(gameState, input);
-                if (res.ok) {
-                  commitState(res.state);
-                  notify(res.message);
-                }
-                return { ok: res.ok, message: res.message };
-              }}
-              onToggleFactionActive={(factionId, active) => {
-                commitState(updateFaction(gameState, factionId, { active }));
-                notify(active ? 'Unit reactivated.' : 'Unit disbanded.');
-              }}
-              onDeleteFaction={(factionId) => {
-                commitState(deleteFaction(gameState, factionId));
-                notify('Unit removed.');
               }}
             />
           )}
@@ -531,16 +571,37 @@ export default function App() {
                 commitState(endStoryline(gameState, storyId));
                 notify('Storyline concluded and archived.');
               }}
+              onApplyTwist={(storyId, twist, extraWrestlerId) => {
+                const res = applyStorylineTwist(gameState, storyId, twist, extraWrestlerId);
+                if (res.ok) {
+                  commitState(res.state);
+                  notify(res.message);
+                }
+                return { ok: res.ok, message: res.message };
+              }}
+              onBookSegment={(storyId, asBlowoff) => {
+                const res = bookStorylineSegmentToCard(gameState, storyId, asBlowoff);
+                if (res.ok) {
+                  commitState(res.state);
+                  setView('book');
+                  notify(res.message);
+                } else {
+                  notify(res.message);
+                }
+                return { ok: res.ok, message: res.message };
+              }}
+              onToggleExtendedRun={(storyId, extended) => {
+                commitState(setStorylineExtendedRun(gameState, storyId, extended));
+                notify(extended ? 'Feud extended past Peak Heat.' : 'Extended run cleared.');
+              }}
+              onSelectWrestler={openWrestlerProfile}
             />
           )}
 
           {view === 'championships' && (
             <ChampionshipsView
               state={gameState}
-              onSelectWrestler={(id) => {
-                setSelectedWrestlerId(id);
-                setView('roster');
-              }}
+              onSelectWrestler={openWrestlerProfile}
               onCreateTitle={(input) => {
                 const res = createCustomChampionship(gameState, input);
                 if (res.ok) {

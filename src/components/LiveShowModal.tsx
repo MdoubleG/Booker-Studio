@@ -261,6 +261,9 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
       turnWrestlerIds: seg.turnWrestlerIds ? [...seg.turnWrestlerIds] : undefined,
       isCashIn: seg.isCashIn,
       isMainEvent: seg.isMainEvent,
+      isContenderMatch: seg.isContenderMatch,
+      contenderChampionshipId: seg.contenderChampionshipId ?? null,
+      isBlowoff: seg.isBlowoff,
     };
   };
 
@@ -572,14 +575,54 @@ export function LiveShowModal({ state, onComplete, onCancel }: LiveShowModalProp
                 </dl>
               </div>
 
-              <div className="rounded-lg border border-brand-line bg-brand-surface p-5">
-                <div className="flex items-center gap-2 text-brand-accent-text text-xs font-medium mb-2">
-                  <Trophy className="h-3.5 w-3.5" />
-                  <span>Match of the Night</span>
+              <div className="rounded-lg border border-brand-line bg-brand-surface p-5 space-y-3">
+                <div>
+                  <div className="flex items-center gap-2 text-brand-accent-text text-xs font-medium mb-1">
+                    <Trophy className="h-3.5 w-3.5" />
+                    <span>Show Awards</span>
+                  </div>
+                  <div className="text-sm font-medium text-brand-ink">
+                    Match of the Night: {finalResult.matchOfTheNight}
+                  </div>
+                  {finalResult.mvpWrestler && (
+                    <div className="mt-1 text-xs text-brand-body">
+                      MVP Performer:{' '}
+                      <span className="text-brand-accent-text font-semibold">
+                        {finalResult.mvpWrestler.name}
+                      </span>{' '}
+                      <span className="font-mono-num text-brand-muted">
+                        ({finalResult.mvpWrestler.rating.toFixed(2)}★)
+                      </span>
+                    </div>
+                  )}
                 </div>
-                <div className="text-sm font-medium text-brand-ink">{finalResult.matchOfTheNight}</div>
+
+                {finalResult.pleStakesBonus && (
+                  <div className="pt-3 border-t border-brand-line-subtle space-y-1 text-xs">
+                    <div className="text-[11px] uppercase tracking-wider text-brand-accent-text font-medium">
+                      PLE Stakes &amp; Buyrate Breakdown
+                    </div>
+                    <div className="flex justify-between font-mono-num">
+                      <span className="text-brand-muted">PLE Gate Bonus</span>
+                      <span className="text-[#22A06B]">
+                        +{formatMoney(finalResult.pleStakesBonus.gateBonus)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between font-mono-num">
+                      <span className="text-brand-muted">PLE Buyrate Bonus</span>
+                      <span className="text-[#22A06B]">
+                        +{formatMoney(finalResult.pleStakesBonus.buyrateBonus)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-brand-dim">
+                      {finalResult.pleStakesBonus.titleMatchCount} title match{finalResult.pleStakesBonus.titleMatchCount === 1 ? '' : 'es'} · {finalResult.pleStakesBonus.blowoffCount} feud blowoff{finalResult.pleStakesBonus.blowoffCount === 1 ? '' : 's'}
+                      {finalResult.pleStakesBonus.productionBoostUsed ? ' · Stage Pyro Upgrade active' : ''}
+                    </div>
+                  </div>
+                )}
+
                 {finalResult.newsBullets.length > 0 && (
-                  <ul className="mt-3 pt-3 border-t border-brand-line-subtle space-y-1.5 text-xs text-brand-body">
+                  <ul className="pt-3 border-t border-brand-line-subtle space-y-1.5 text-xs text-brand-body">
                     {finalResult.newsBullets.map((b, i) => (
                       <li key={i}>• {b}</li>
                     ))}

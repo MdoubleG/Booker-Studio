@@ -104,13 +104,24 @@ export function Arena3DStage({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('auto');
   const [manualOrbit, setManualOrbit] = useState(false);
-  const [hudCollapsed, setHudCollapsed] = useState(false);
+  const [hudCollapsed, setHudCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 640
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = (e: MediaQueryListEvent) => setHudCollapsed(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [cinemaClean, setCinemaClean] = useState(false);
   const [webglError, setWebglError] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [finisherBanner, setFinisherBanner] = useState<{ move: string; attacker: string } | null>(null);
+  const [pinCallout, setPinCallout] = useState<{ text: string; tone: 'count' | 'kickout' | 'bell' } | null>(null);
   const [flashVisible, setFlashVisible] = useState(false);
   const finisherTimerRef = useRef<number>(0);
+  const pinTimerRef = useRef<number>(0);
   const flashTimerRef = useRef<number>(0);
 
   const palette = useMemo(() => getBrandArenaPalette(promotionId), [promotionId]);
@@ -222,7 +233,7 @@ export function Arena3DStage({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.98;
+    renderer.toneMappingExposure = 0.88;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, renderProfile.maxPixelRatio));
     renderer.shadowMap.enabled = renderProfile.enableShadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -251,11 +262,11 @@ export function Arena3DStage({
     scene.background = new THREE.Color('#070A10');
     scene.fog = new THREE.FogExp2('#070A10', 0.0155);
 
-    // Mandatory studio environment reflections (hardware & software WebGL alike)
+    // Subtle studio environment reflections (keeps metallic trim sharp without washing out skin or ring mat)
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.5;
+    scene.environmentIntensity = 0.28;
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(40, initW / initH, 0.25, 130);
@@ -310,6 +321,7 @@ export function Arena3DStage({
     let lastSpotKey = '';
     let lastImpactKey = -1;
     let lastFinisherKey = '';
+    let lastPinKey = '';
     let lastManualPyroSeen = initialSim.manualPyroKey ?? 0;
     let slowMoTimer = 1;
 
@@ -392,12 +404,13 @@ export function Arena3DStage({
       composer.setSize(initW, initH);
       composer.addPass(new RenderPass(scene, camera));
 
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.35, 0.86);
+      // Restrained bloom: high threshold (0.95) so ONLY bright LEDs & pyro glow — never skin, tights, or canvas
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.15, 0.28, 0.95);
       composer.addPass(bloomPass);
 
       vignettePass = new ShaderPass(VignetteShader);
-      vignettePass.uniforms['offset'].value = 0.92;
-      vignettePass.uniforms['darkness'].value = 0.85;
+      vignettePass.uniforms['offset'].value = 0.96;
+      vignettePass.uniforms['darkness'].value = 0.68;
       composer.addPass(vignettePass);
 
       outputPass = new OutputPass();
@@ -530,7 +543,47 @@ export function Arena3DStage({
         lastFinisherKey = '';
       }
 
+      // Transient Pinfall Count & 2.9 Near-Fall Kickout Callout (transition-only, never 60Hz)
+      const pinBeat = dynamicFrame.motion.pinCountBeat ?? 0;
+      const isKickout = Boolean(dynamicFrame.motion.isNearFallKickout);
+      const nextPinKey = isKickout
+        ? `kickout|${dynamicFrame.motion.impactPulseKey}|${sim.choreographyInput.currentMinute}`
+        : pinBeat > 0
+          ? `count|${pinBeat}|${sim.choreographyInput.currentMinute}`
+          : '';
+      if (nextPinKey && nextPinKey !== lastPinKey) {
+        lastPinKey = nextPinKey;
+        window.clearTimeout(pinTimerRef.current);
+        if (isKickout) {
+          setPinCallout({ text: '2.9! KICKOUT!', tone: 'kickout' });
+          pinTimerRef.current = window.setTimeout(() => setPinCallout(null), 1350);
+        } else if (pinBeat >= 3) {
+          setPinCallout({ text: '1 · 2 · 3! BELL!', tone: 'bell' });
+          pinTimerRef.current = window.setTimeout(() => setPinCallout(null), 1800);
+        } else {
+          setPinCallout({
+            text: pinBeat === 1 ? 'ONE!' : 'TWO! NEAR FALL!',
+            tone: 'count',
+          });
+          pinTimerRef.current = window.setTimeout(() => setPinCallout(null), 1100);
+        }
+      } else if (!nextPinKey && lastPinKey) {
+        lastPinKey = '';
+      }
+
       shakeTrauma = Math.max(0, shakeTrauma - poseDt * 1.9);
+
+      arenaWorld.update(
+        dt,
+        elapsed,
+        sim.liveHeat,
+        dynamicFrame.props,
+        dynamicFrame.impactShake,
+        sim.palette,
+        dynamicFrame.motion,
+        sim.manualPyroKey
+      );
+      const currentMatSurfaceY = arenaWorld.getCurrentMatSurfaceY();
 
       const coordinated = coordinateMatchActors(dynamicFrame.actors);
       const matchFatigue = Math.max(
@@ -550,20 +603,24 @@ export function Arena3DStage({
           const wObj = sim.participants.find((w) => w.id === actor.wrestlerId);
           const arch = rActor.spec.archetype ?? (wObj ? classifyWrestlerArchetype(wObj) : 'athletic_all_rounder');
           const tempoScale = WRESTLER_ARCHETYPES[arch]?.movementTempoScale ?? 1.0;
-          updateRiggedModelActor(rActor, actor, dt, { ...baseAnimCtx, tempoScale });
+          updateRiggedModelActor(rActor, actor, dt, { ...baseAnimCtx, tempoScale }, currentMatSurfaceY);
           continue;
         }
         const rig = rigs.get(actor.wrestlerId);
         if (rig) {
-          updateWrestlerRig(rig, actor, elapsed, poseDt);
+          updateWrestlerRig(rig, actor, elapsed, poseDt, currentMatSurfaceY);
         }
       }
-      updateRefereeRig(refereeRig, dynamicFrame.referee, elapsed, poseDt);
+      updateRefereeRig(refereeRig, dynamicFrame.referee, elapsed, poseDt, currentMatSurfaceY);
 
       (window as any).__BOOKER_3D_DIAG__ = {
         renderTier: renderProfile.tier,
         spotLabel: dynamicFrame.spotLabel,
         spotTag: dynamicFrame.spotTag,
+        pinCountBeat: dynamicFrame.motion.pinCountBeat ?? 0,
+        isNearFallKickout: Boolean(dynamicFrame.motion.isNearFallKickout),
+        finisherActive: Boolean(dynamicFrame.motion.finisherActive),
+        matSurfaceY: Number(currentMatSurfaceY.toFixed(4)),
         riggedActors: Array.from(riggedActors.values()).map((ra) => {
           const snap = ra.controller.getSnapshot();
           return {
@@ -579,21 +636,14 @@ export function Arena3DStage({
             y: Number(ra.root.position.y.toFixed(3)),
             x: Number(ra.root.position.x.toFixed(3)),
             z: Number(ra.root.position.z.toFixed(3)),
+            surfaceY: Number(ra.lastGrounding.surfaceY.toFixed(4)),
+            lowestFootY: Number(ra.lastGrounding.lowestFootY.toFixed(4)),
+            footClearance: Number(ra.lastGrounding.footClearance.toFixed(4)),
+            isAirborne: ra.lastGrounding.isAirborne,
           };
         }),
         proceduralActorIds: Array.from(rigs.keys()),
       };
-
-      arenaWorld.update(
-        dt,
-        elapsed,
-        sim.liveHeat,
-        dynamicFrame.props,
-        dynamicFrame.impactShake,
-        sim.palette,
-        dynamicFrame.motion,
-        sim.manualPyroKey
-      );
 
       // Update LED Titantron immediately on spot changes and at ~6Hz cadence
       tronTickAccum += rawDt;
@@ -657,6 +707,7 @@ export function Arena3DStage({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       clearTimeout(finisherTimerRef.current);
+      clearTimeout(pinTimerRef.current);
       clearTimeout(flashTimerRef.current);
       resizeObserver.disconnect();
       controls.removeEventListener('start', onControlStart);
@@ -747,22 +798,40 @@ export function Arena3DStage({
 
       {/* Dramatic Finisher Impact Callout Banner */}
       {!cinemaClean && finisherBanner && (
-        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-10 px-4 py-1.5 rounded border border-[#FDE047] bg-[#0B0E14]/92 text-center shadow-lg">
-          <div className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#FDE047]">
-            Finisher Impact
+        <div className="pointer-events-none absolute top-11 sm:top-14 left-1/2 -translate-x-1/2 z-10 px-3 sm:px-4 py-1 sm:py-1.5 rounded border border-[#FDE047] bg-[#0B0E14]/92 text-center shadow-lg max-w-[90%]">
+          <div className="text-[9px] font-bold uppercase tracking-[0.2em] text-[#FDE047]">
+            Signature Finisher
           </div>
-          <div className="font-display text-lg sm:text-xl font-extrabold italic tracking-wide text-white leading-tight whitespace-nowrap">
+          <div className="font-display text-sm sm:text-xl font-extrabold italic tracking-wide text-white leading-tight truncate">
             {finisherBanner.attacker} — {finisherBanner.move}!
           </div>
         </div>
       )}
 
-      {/* Top-Left Minimal Static Broadcast Bug + Lower-Third Stack (zero overlap) */}
+      {/* Live Pinfall Count & 2.9 Near-Fall Kickout Callout */}
+      {!cinemaClean && pinCallout && !finisherBanner && (
+        <div
+          data-testid="pin-count-callout"
+          className={`pointer-events-none absolute top-11 sm:top-14 left-1/2 -translate-x-1/2 z-10 px-3.5 py-1 rounded border text-center shadow-lg ${
+            pinCallout.tone === 'kickout'
+              ? 'border-[#F97316] bg-[#1C0F0A]/92 text-[#FDBA74]'
+              : pinCallout.tone === 'bell'
+                ? 'border-[#22C55E] bg-[#091A12]/92 text-[#86EFAC]'
+                : 'border-[#FDE047] bg-[#0B0E14]/92 text-[#FDE047]'
+          }`}
+        >
+          <div className="font-display text-base sm:text-2xl font-extrabold italic tracking-wider whitespace-nowrap">
+            {pinCallout.text}
+          </div>
+        </div>
+      )}
+
+      {/* Top-Left Compact Broadcast Bug (ultra-lean on mobile <640px) */}
       {!cinemaClean && (
-        <div className="pointer-events-none absolute top-3 left-3 flex flex-col items-start gap-1.5 max-w-[70%]">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-brand-canvas/90 border border-brand-line max-w-full">
+        <div className="pointer-events-none absolute top-2 left-2 sm:top-3 sm:left-3 flex flex-col items-start gap-1 sm:gap-1.5 max-w-[68%]">
+          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded bg-brand-canvas/90 border border-brand-line max-w-full">
             <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider shrink-0 ${
+              className={`px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-bold tracking-wider shrink-0 ${
                 audiblePaused
                   ? 'bg-brand-accent text-brand-accent-ink'
                   : segFinished
@@ -772,22 +841,22 @@ export function Arena3DStage({
             >
               {audiblePaused ? 'AUDIBLE' : segFinished ? 'FINAL' : 'LIVE'}
             </span>
-            <span className="font-display text-sm font-bold tracking-wide text-brand-ink truncate">
+            <span className="font-display text-xs sm:text-sm font-bold tracking-wide text-brand-ink truncate">
               {palette.label}
             </span>
-            <span className="font-mono-num text-[11px] text-brand-accent-text border-l border-brand-line pl-2 shrink-0">
+            <span className="font-mono-num text-[10px] sm:text-[11px] text-brand-accent-text border-l border-brand-line pl-1.5 sm:pl-2 shrink-0">
               {currentMinute}&apos;/{plannedTotal}&apos;
             </span>
           </div>
           {(titleName || sponsorDeal || managerName) && (
-            <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1 rounded bg-brand-canvas/88 border border-brand-line text-[11px] text-brand-muted">
+            <div className="hidden sm:inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1 rounded bg-brand-canvas/88 border border-brand-line text-[11px] text-brand-muted">
               {titleName && <span className="text-brand-accent-text font-semibold">{titleName}</span>}
               {sponsorDeal && <span>Presented by {sponsorDeal.brandName}</span>}
               {managerName && <span>Ringside: {managerName}</span>}
             </div>
           )}
           {lowerActor && choreography.lowerThirdMode && (
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-brand-canvas/92 border border-brand-line-strong max-w-[250px]">
+            <div className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded bg-brand-canvas/92 border border-brand-line-strong max-w-[250px]">
               <div className="h-8 w-8 rounded overflow-hidden border border-brand-accent bg-brand-elevated shrink-0 flex items-center justify-center">
                 {lowerPortrait ? (
                   <img
@@ -829,13 +898,13 @@ export function Arena3DStage({
       )}
 
       {/* Top-Right Camera & Spot Readout + Cinema Clean Toggle */}
-      <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-1.5 max-w-[52%]">
+      <div className="pointer-events-none absolute top-2 right-2 sm:top-3 sm:right-3 flex items-center gap-1.5 max-w-[52%]">
         {!cinemaClean && (
           <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded bg-brand-canvas/90 border border-brand-line text-[11px] min-w-0">
             <span className="hidden xl:inline font-mono-num text-brand-muted shrink-0">
               {activeCameraLabel}
             </span>
-            <span className="text-brand-accent-text font-semibold xl:border-l xl:border-brand-line xl:pl-2 whitespace-nowrap">
+            <span className="text-brand-accent-text font-semibold xl:border-l xl:border-brand-line xl:pl-2 whitespace-nowrap truncate max-w-[200px]">
               {choreography.spotLabel}
             </span>
           </div>
@@ -861,9 +930,9 @@ export function Arena3DStage({
         </div>
       )}
 
-      {/* Collapsible Bottom Camera Control Dock (wraps cleanly on narrow mobile viewports) */}
+      {/* Collapsible Bottom Camera Control Dock (single-row scroll on mobile, centered wrap on desktop) */}
       {!cinemaClean && (
-        <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 w-[calc(100%-0.75rem)] max-w-[96%]">
+        <div className="pointer-events-none absolute bottom-1.5 sm:bottom-2 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 w-[calc(100%-0.75rem)] max-w-[96%]">
           <button
             type="button"
             onClick={() => setHudCollapsed((h) => !h)}
@@ -874,19 +943,21 @@ export function Arena3DStage({
             {hudCollapsed ? (
               <>
                 <ChevronUp className="h-3 w-3" />
-                <span>Cameras [H]</span>
+                <span>Cameras</span>
+                <span className="hidden sm:inline">[H]</span>
               </>
             ) : (
               <>
                 <ChevronDown className="h-3 w-3" />
-                <span>Hide Dock [H]</span>
+                <span>Hide Dock</span>
+                <span className="hidden sm:inline">[H]</span>
               </>
             )}
           </button>
 
           {!hudCollapsed && (
             <div
-              className="pointer-events-auto flex flex-wrap justify-center items-center gap-1 px-2 py-1 rounded-md bg-brand-canvas/92 border border-brand-line max-w-full"
+              className="pointer-events-auto flex flex-nowrap sm:flex-wrap overflow-x-auto sm:overflow-visible justify-start sm:justify-center items-center gap-1 px-1.5 sm:px-2 py-1 rounded-md bg-brand-canvas/92 border border-brand-line max-w-full"
               role="group"
               aria-label="3D Arena camera angles"
             >
@@ -903,7 +974,7 @@ export function Arena3DStage({
                       setCameraPreset(opt.id);
                       setManualOrbit(false);
                     }}
-                    className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`px-2 py-1 sm:py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-brand-accent text-brand-accent-ink font-semibold'
                         : 'bg-brand-surface text-brand-muted hover:text-brand-ink border border-brand-line'
@@ -918,7 +989,7 @@ export function Arena3DStage({
                   type="button"
                   onClick={onFirePyro}
                   aria-label="Fire arena pyro"
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-[#B45309] hover:bg-[#D97706] text-[#FFFBEB] border border-[#FBBF24] cursor-pointer whitespace-nowrap shrink-0 ml-0.5 transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 sm:py-0.5 rounded text-[11px] font-semibold bg-[#B45309] hover:bg-[#D97706] text-[#FFFBEB] border border-[#FBBF24] cursor-pointer whitespace-nowrap shrink-0 ml-0.5 transition-colors"
                 >
                   <Flame className="h-3 w-3" />
                   <span>Pyro</span>
@@ -928,7 +999,7 @@ export function Arena3DStage({
                 <button
                   type="button"
                   onClick={() => setManualOrbit(false)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-brand-elevated border border-brand-accent text-brand-accent-text cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded text-[11px] font-medium bg-brand-elevated border border-brand-accent text-brand-accent-text cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="h-3 w-3" />
                   Reset

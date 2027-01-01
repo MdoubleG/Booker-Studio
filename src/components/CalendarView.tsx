@@ -1,3 +1,4 @@
+import { getRoadToPleSummary } from '../game/engine';
 import { formatWeekDate } from '../game/format';
 import { GameState } from '../game/types';
 
@@ -6,15 +7,30 @@ interface CalendarViewProps {
 }
 
 export function CalendarView({ state }: CalendarViewProps) {
+  const road = getRoadToPleSummary(state);
+
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="font-display text-3xl font-bold tracking-wide text-brand-ink">
-          Season Calendar
-        </h1>
-        <p className="mt-0.5 text-xs text-brand-muted">
-          Weekly television schedule and monthly Premium Live Events.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl font-bold tracking-wide text-brand-ink">
+            Season Calendar
+          </h1>
+          <p className="mt-0.5 text-xs text-brand-muted">
+            Weekly television schedule and monthly Premium Live Events.
+          </p>
+        </div>
+        {road.nextPle && (
+          <div className="rounded-md border border-brand-line bg-brand-surface px-4 py-2.5 text-xs">
+            <div className="text-brand-accent-text font-semibold">
+              Next PLE: {road.nextPle.name} ({road.weeksUntil === 0 ? 'Tonight' : `in ${road.weeksUntil}w`})
+            </div>
+            <div className="mt-0.5 text-brand-muted font-mono-num">
+              Readiness {road.readinessScore}% · Est. +{road.projectedGateBonusPct}% gate &amp; buyrate stakes
+              {road.productionBoostActive ? ' · Pyro Upgrade Locked' : ''}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="rounded-lg border border-brand-line bg-brand-surface overflow-x-auto">
@@ -32,6 +48,7 @@ export function CalendarView({ state }: CalendarViewProps) {
           <tbody className="divide-y divide-brand-line-subtle text-[13px]">
             {state.calendar.map((entry) => {
               const isCurrent = entry.week === state.week;
+              const isNextPle = road.nextPle?.week === entry.week;
               return (
                 <tr
                   key={entry.week}
@@ -49,8 +66,13 @@ export function CalendarView({ state }: CalendarViewProps) {
                       {entry.name}
                     </span>
                     <span className="ml-2 text-[11px] text-brand-dim">
-                      {entry.tier === 'ppv' ? 'PPV' : 'TV'} · {entry.targetMinutes}m
+                      {entry.tier === 'ppv' ? 'PLE' : 'TV'} · {entry.targetMinutes}m
                     </span>
+                    {isNextPle && (
+                      <span className="ml-2 text-[11px] font-mono-num text-[#22A06B]">
+                        +{road.projectedGateBonusPct}% stakes
+                      </span>
+                    )}
                   </td>
                   <td className="py-2.5 px-3 text-xs text-brand-muted">
                     {entry.venue}, {entry.city}
