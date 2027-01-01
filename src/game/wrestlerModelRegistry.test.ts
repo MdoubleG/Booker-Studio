@@ -100,7 +100,7 @@ test('raw_cena is seeded in RAW, registered to the Mixamo rigged FBX, and all 7 
   }
 
   const uniqueUrls = new Set(clips.map((c) => c.sourceUrl));
-  assert.equal(uniqueUrls.size, 7, 'All 7 unique Mixamo FBX animation files should be wired');
+  assert.equal(uniqueUrls.size, 8, 'All 7 Mixamo FBX files plus the CC0 wrestling animation pack should be wired');
   for (const url of uniqueUrls) {
     const abs = resolve(publicDir, url.replace(/^\/+/, ''));
     assert.ok(existsSync(abs), `Missing animation file: ${abs}`);

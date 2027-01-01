@@ -61,7 +61,7 @@ test('initial state builds real-life wrestlers and 4 titles (incl. women) for RA
       state.championships.some((c) => c.division === 'women'),
       `${id} must include a Women's Division championship`
     );
-    assert.equal(state.freeAgents.length, 9);
+    assert.equal(state.freeAgents.length, 14);
     assert.ok(state.currentCard.length >= 5);
     assert.ok((state.factions?.length ?? 0) >= 3, `${id} should seed real-life factions`);
     assert.equal(state.rivals?.length, 2, `${id} should compete against the other 2 shows`);

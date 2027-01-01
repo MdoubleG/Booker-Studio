@@ -82,4 +82,9 @@ export const WRESTLER_PORTRAIT_URLS: Record<string, string> = {
   fa_starks: "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/WMC_AEWSTARKS-CHAMP.jpg/250px-WMC_AEWSTARKS-CHAMP.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
   fa_cardona: "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/13/Matt_Cardona_in_March_2022.jpg/250px-Matt_Cardona_in_March_2022.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
   fa_hendry: "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a5/Joe_Hendry_headshot_%28cropped%29.jpg/250px-Joe_Hendry_headshot_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+  orig_titan_korrigan: "/portraits/titan_korrigan.jpg",
+  orig_cole_mercer: "/portraits/cole_mercer.jpg",
+  orig_kairo_vex: "/portraits/kairo_vex.jpg",
+  orig_viktor_kowalski: "/portraits/viktor_kowalski.jpg",
+  orig_brokk_stonewall: "/portraits/brokk_stonewall.jpg",
 };

@@ -1,5 +1,12 @@
 import { SAVE_VERSION } from './engine';
-import { createInitialFactions, createInitialIndustryNews, createInitialPairHistory, createInitialRivals, PROMOTIONS } from './seed';
+import {
+  createInitialFactions,
+  createInitialIndustryNews,
+  createInitialPairHistory,
+  createInitialRivals,
+  createOriginal3DFreeAgents,
+  PROMOTIONS,
+} from './seed';
 import { WRESTLER_PORTRAITS } from './catalog';
 import { createInitialBriefcases, createInitialDeals, getCrowdReaction } from './deals';
 import { GameState } from './types';
@@ -33,7 +40,7 @@ export function deserializeGameState(raw: string): GameState | null {
         crowdReaction,
       };
     });
-    const hydratedFreeAgents = Array.isArray(parsed.freeAgents)
+    const baseFreeAgents = Array.isArray(parsed.freeAgents)
       ? parsed.freeAgents.map((w) => {
           const portraitUrl = w.portraitUrl ?? WRESTLER_PORTRAITS[w.id];
           const crowdReaction = getCrowdReaction(w);
@@ -44,6 +51,14 @@ export function deserializeGameState(raw: string): GameState | null {
           };
         })
       : [];
+    const existingIds = new Set<string>([
+      ...hydratedRoster.map((w) => w.id),
+      ...baseFreeAgents.map((w) => w.id),
+    ]);
+    const missingOriginals = createOriginal3DFreeAgents(parsed.promotionId).filter(
+      (w) => !existingIds.has(w.id)
+    );
+    const hydratedFreeAgents = [...baseFreeAgents, ...missingOriginals];
     const hydratedCard = Array.isArray(parsed.currentCard)
       ? parsed.currentCard.map((s) =>
           s.type === 'promo' && !s.promoType ? { ...s, promoType: 'in_ring_confrontation' as const } : s
