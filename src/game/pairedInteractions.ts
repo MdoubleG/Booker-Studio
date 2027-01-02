@@ -9,6 +9,7 @@ import type { WrestlingStyle } from './types';
 import {
   getWrestlingMoveSpec,
   isTimeInAirborneWindow,
+  selectGeneralPairedMove,
   WRESTLING_MOVES,
   WrestlingMoveSpec,
 } from './wrestlingMoves';
@@ -21,6 +22,7 @@ export type PairedInteractionKind =
   | 'bodyslam_grounded_assault'
   | 'irish_whip_shoulder_tackle'
   | 'german_suplex_paired'
+  | 'general_paired_move'
   | 'finisher_nearfall_drama';
 
 export type PairedPhase = 'approach' | 'execute' | 'impact' | 'reversal' | 'sell' | 'follow_through';
@@ -33,6 +35,8 @@ export interface PairedSequenceInput {
   defenderStyle: WrestlingStyle;
   attackerFinisherName?: string;
   attackerFinisherMoveId?: string | null;
+  generalMoveId?: string | null;
+  allowHighImpactGeneral?: boolean;
   moveElapsedSec?: number;
 }
 
@@ -154,6 +158,20 @@ export function evaluatePairedSequence(input: PairedSequenceInput): PairedSequen
 
   if (kind === 'german_suplex_paired') {
     const move = WRESTLING_MOVES.german_suplex;
+    const elapsed = input.moveElapsedSec ?? loop * move.durationSec;
+    return evaluateSyncedPairedMove(move, elapsed, beatId);
+  }
+
+  if (kind === 'general_paired_move') {
+    const explicit = input.generalMoveId ? getWrestlingMoveSpec(input.generalMoveId) : null;
+    const move =
+      explicit && explicit.ownership === 'general'
+        ? explicit
+        : selectGeneralPairedMove(
+            input.attackerStyle,
+            beatId,
+            Boolean(input.allowHighImpactGeneral)
+          );
     const elapsed = input.moveElapsedSec ?? loop * move.durationSec;
     return evaluateSyncedPairedMove(move, elapsed, beatId);
   }

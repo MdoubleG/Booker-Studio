@@ -87,6 +87,7 @@ test('raw_cena is seeded in RAW, registered to the Mixamo rigged FBX, and all 7 
     'Original john_cena_mixamo_rigged.fbx must remain preserved on disk'
   );
 
+  const { WRESTLING_MOVES } = await import('./wrestlingMoves');
   const clips = resolveWrestlerClips(cenaSpec);
   const clipIds = new Set(clips.map((c) => c.id));
   for (const expectedId of [
@@ -100,12 +101,7 @@ test('raw_cena is seeded in RAW, registered to the Mixamo rigged FBX, and all 7 
     'knockdown',
     'recovery',
     'victory',
-    'gts_attacker',
-    'gts_defender',
-    'attitude_adjustment_attacker',
-    'attitude_adjustment_defender',
-    'german_suplex_attacker',
-    'german_suplex_defender',
+    ...Object.values(WRESTLING_MOVES).flatMap((m) => [m.attackerClipId, m.defenderClipId]),
   ]) {
     assert.ok(clipIds.has(expectedId), `Missing expected clip id: ${expectedId}`);
   }

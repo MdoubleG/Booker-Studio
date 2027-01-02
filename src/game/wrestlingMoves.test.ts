@@ -12,14 +12,21 @@ import {
   retargetClipBindPose,
 } from './mixamoClipAdapter';
 import {
+  ALL_WRESTLING_MOVE_IDS,
   BOOKER_WRESTLING_MOVES_PACK_URL,
+  canWrestlerPerformMove,
+  getGeneralPairedMoves,
   getWrestlingMoveSpec,
+  getWrestlingMoveSpecByAttackerClipId,
   resolveWrestlerFinisherMove,
+  resolveWrestlerMoveSet,
+  selectGeneralPairedMove,
   WRESTLING_MOVES,
 } from './wrestlingMoves';
 import { coordinateMatchActors } from './matchInteraction';
 import {
   ActorTargetState,
+  computeCameraRigTarget,
   computeChoreographyPlan,
   evaluateChoreographyMotion,
   RING_MAT_Y,
@@ -128,45 +135,91 @@ function maxBoneWorldErrorDeg(
   return maxErr;
 }
 
-test('wrestlingMoves registry exposes exactly the 3 Phase 2 prototypes and maps Punk/Cena finishers', () => {
-  const ids = Object.keys(WRESTLING_MOVES).sort();
-  assert.deepEqual(ids, ['attitude_adjustment', 'german_suplex', 'gts']);
+test('wrestlingMoves registry exposes all 20 moves and enforces signature vs general ownership', () => {
+  assert.equal(ALL_WRESTLING_MOVE_IDS.length, 20);
 
+  // Exclusive signature finishers stay bound strictly to their designated owners
   assert.equal(resolveWrestlerFinisherMove('raw_punk')?.id, 'gts');
   assert.equal(resolveWrestlerFinisherMove('raw_cena')?.id, 'attitude_adjustment');
   assert.equal(resolveWrestlerFinisherMove('demo_john_cena_fbx')?.id, 'attitude_adjustment');
+  assert.equal(resolveWrestlerFinisherMove('raw_seth'), null);
+  assert.equal(resolveWrestlerFinisherMove('raw_gunther'), null);
   assert.equal(resolveWrestlerFinisherMove('sd_ko'), null);
+
+  assert.equal(canWrestlerPerformMove('raw_punk', 'gts'), true);
+  assert.equal(canWrestlerPerformMove('raw_seth', 'gts'), false);
+  assert.equal(canWrestlerPerformMove('raw_cena', 'gts'), false);
+  assert.equal(canWrestlerPerformMove('raw_cena', 'attitude_adjustment'), true);
+  assert.equal(canWrestlerPerformMove('raw_punk', 'attitude_adjustment'), false);
+  assert.equal(canWrestlerPerformMove('raw_gunther', 'attitude_adjustment'), false);
+
+  // General moves (18 total: German Suplex + 17 Phase 4 moves) are reusable across the roster
+  const general = getGeneralPairedMoves();
+  assert.equal(general.length, 18);
+  assert.ok(!general.some((m) => m.id === 'gts' || m.id === 'attitude_adjustment'));
+  for (const m of general) {
+    assert.equal(canWrestlerPerformMove('raw_seth', m.id), true);
+    assert.equal(canWrestlerPerformMove('raw_iyo', m.id), true);
+    assert.equal(getWrestlingMoveSpecByAttackerClipId(m.attackerClipId)?.id, m.id);
+  }
+
+  // Wrestler move-set resolution keeps general moves distinct from finishers
+  const punkSet = resolveWrestlerMoveSet('raw_punk');
+  assert.equal(punkSet.general.length, 18);
+  assert.deepEqual(punkSet.finishers.map((m) => m.id), ['gts']);
+
+  const sethSet = resolveWrestlerMoveSet('raw_seth');
+  assert.equal(sethSet.general.length, 18);
+  assert.deepEqual(sethSet.finishers, []);
+
+  // General move selector & paired sequence guard NEVER leak exclusive finishers
+  for (const style of ['Brawler', 'Technician', 'High Flyer', 'Powerhouse', 'Striker', 'Showman'] as const) {
+    for (let seed = 0; seed < 25; seed++) {
+      const picked = selectGeneralPairedMove(style, seed, true);
+      assert.equal(picked.ownership, 'general');
+      assert.notEqual(picked.id, 'gts');
+      assert.notEqual(picked.id, 'attitude_adjustment');
+    }
+  }
+  const guarded = evaluatePairedSequence({
+    kind: 'general_paired_move',
+    loop01: 0.5,
+    beatId: 3,
+    attackerStyle: 'Brawler',
+    defenderStyle: 'Technician',
+    generalMoveId: 'gts',
+  });
+  assert.notEqual(guarded.attackerPairedClipId, 'gts_attacker');
+
   assert.equal(getWrestlingMoveSpec('gts')?.attackerClipId, 'gts_attacker');
   assert.equal(getWrestlingMoveSpec('nonexistent'), null);
 });
 
-test('booker_wrestling_moves_pack.glb ships 6 clean finite clips and retargets cleanly onto Cena (65b) and Punk (52b)', async () => {
+test('booker_wrestling_moves_pack.glb ships all 40 clean finite clips and retargets cleanly onto Cena (65b) and Punk (52b)', async () => {
   const packPath = resolve(
     process.cwd(),
     'public',
     BOOKER_WRESTLING_MOVES_PACK_URL.replace(/^\/+/, '')
   );
   assert.ok(existsSync(packPath), `Missing moves pack: ${packPath}`);
-  assert.ok(statSync(packPath).size > 150_000, 'Moves pack should be non-empty binary GLB');
+  assert.ok(statSync(packPath).size > 1_000_000, '20-move pack should be non-empty binary GLB');
 
   const pack = await loadGlbFromDisk('public/models/animations/wrestling/booker_wrestling_moves_pack.glb');
-  assert.equal(pack.animations.length, 6, 'Phase 2 prototype pack must contain exactly 6 clips');
+  assert.equal(pack.animations.length, 40, 'Phase 4 moves pack must contain exactly 40 clips (20 moves)');
 
   const clipByName = new Map(pack.animations.map((c) => [c.name, c]));
-  for (const expectedName of [
-    'gts_attacker',
-    'gts_defender',
-    'attitude_adjustment_attacker',
-    'attitude_adjustment_defender',
-    'german_suplex_attacker',
-    'german_suplex_defender',
-  ]) {
-    const clip = clipByName.get(expectedName);
-    assert.ok(clip, `Missing clip ${expectedName}`);
-    assert.ok(clip.duration >= 3.5 && clip.duration <= 4.2, `${expectedName} duration out of bounds: ${clip.duration}`);
-    for (const tr of clip.tracks) {
-      for (let i = 0; i < tr.values.length; i++) {
-        assert.ok(Number.isFinite(tr.values[i]), `Non-finite keyframe value in ${expectedName}:${tr.name}[${i}]`);
+  for (const move of Object.values(WRESTLING_MOVES)) {
+    for (const expectedName of [move.attackerClipId, move.defenderClipId]) {
+      const clip = clipByName.get(expectedName);
+      assert.ok(clip, `Missing clip ${expectedName}`);
+      assert.ok(
+        Math.abs(clip.duration - move.durationSec) <= 0.05,
+        `${expectedName} duration mismatch: got ${clip.duration.toFixed(3)}s, expected ${move.durationSec}s`
+      );
+      for (const tr of clip.tracks) {
+        for (let i = 0; i < tr.values.length; i++) {
+          assert.ok(Number.isFinite(tr.values[i]), `Non-finite keyframe value in ${expectedName}:${tr.name}[${i}]`);
+        }
       }
     }
   }
@@ -567,4 +620,164 @@ test('Phase 3 validation: 0-indexed durations, dynamic HUD labels, and runtime c
   );
   punkGsSample.cleanup();
   drewGsSample.cleanup();
+});
+
+test('Phase 4 validation: all 17 new general moves retarget cleanly onto 65-bone Cena & 1.58m Iyo Sky with zero mat penetration and airborne camera framing', async () => {
+  const pack = await loadGlbFromDisk('public/models/animations/wrestling/booker_wrestling_moves_pack.glb');
+  const clipByName = new Map(pack.animations.map((c) => [c.name, c]));
+  const packRest = extractSkeletonRestPose(pack.scene);
+  const packMetrics = measureModelMetrics(pack.scene);
+
+  const mountRigged = async (relPath: string, targetHeight: number) => {
+    const gltf = await loadGlbFromDisk(relPath);
+    const model = gltf.scene;
+    const metrics = measureModelMetrics(model);
+    const scale = targetHeight / Math.max(0.1, metrics.rawHeight);
+    model.scale.setScalar(scale);
+    model.position.set(0, -metrics.minY * scale, 0);
+    const root = new THREE.Group();
+    root.position.set(0, RING_MAT_Y, 0);
+    root.add(model);
+    const floorProbes = calibrateFloorProbesFromBindPose(root, model, targetHeight);
+    const restPose = extractSkeletonRestPose(model);
+    const adapt = (clipName: string) =>
+      adaptMixamoClip(clipByName.get(clipName)!, {
+        characterHeight: metrics.rawHeight,
+        animationRigHeight: packMetrics.rawHeight,
+        characterHipsHeight: metrics.hipsHeight,
+        animationHipsHeight: packMetrics.hipsHeight,
+        sourceRestPose: packRest,
+        targetRestPose: restPose,
+        rootMotionMode: 'paired_local',
+        pairedWorldToLocalScale: metrics.rawHeight / targetHeight,
+        minHipsLocalY: 0.02,
+      }).clip;
+    return { root, model, floorProbes, adapt };
+  };
+
+  // Test across extreme rig & height diversity: 65-bone 1.94m John Cena vs 52-bone 1.58m Iyo Sky!
+  const cena = await mountRigged('public/models/characters/john_cena.glb', 1.94);
+  const iyo = await mountRigged('public/models/characters/iyo_sky.glb', 1.58);
+
+  const phase4Moves = getGeneralPairedMoves().filter((m) => m.id !== 'german_suplex');
+  assert.equal(phase4Moves.length, 17, 'Expected exactly 17 new Phase 4 general moves');
+
+  const tmp = new THREE.Vector3();
+  for (const move of phase4Moves) {
+    const aClip = cena.adapt(move.attackerClipId);
+    const dClip = iyo.adapt(move.defenderClipId);
+
+    // Check retarget angular fidelity on 65-bone Cena at impact frame
+    const rawA = clipByName.get(move.attackerClipId)!;
+    const errDeg = maxBoneWorldErrorDeg(pack.scene, cena.model, rawA, aClip, move.impactSec);
+    assert.ok(errDeg < 2.0, `${move.id} Cena 65-bone retarget error too high: ${errDeg.toFixed(2)}°`);
+
+    // Check setup (0.4s), impact, and final recovery frames for finite bones & clean mat grounding
+    for (const sampleT of [0.4, move.impactSec, move.durationSec - 0.05]) {
+      const attAirborne = move.airborneWindowsAttacker.some(([s, e]) => sampleT >= s && sampleT <= e);
+      const defAirborne = move.airborneWindowsDefender.some(([s, e]) => sampleT >= s && sampleT <= e);
+
+      cena.root.position.set(0, RING_MAT_Y, 0);
+      const am = new THREE.AnimationMixer(cena.model);
+      const aa = am.clipAction(aClip);
+      aa.play();
+      aa.time = sampleT;
+      am.update(0);
+      const aGround = groundActorToRingMat(cena.root, cena.floorProbes, RING_MAT_Y, {
+        mode: attAirborne ? 'airborne' : 'grounded',
+      });
+      cena.root.updateMatrixWorld(true);
+      cena.model.getObjectByName('mixamorigHips')!.getWorldPosition(tmp);
+      assert.ok(Number.isFinite(tmp.x) && Number.isFinite(tmp.y) && Number.isFinite(tmp.z));
+      assert.ok(
+        aGround.lowestYAfter >= RING_MAT_Y - 0.015,
+        `${move.id} attacker sank below ring mat at t=${sampleT}s: ${(aGround.lowestYAfter - RING_MAT_Y).toFixed(4)}m`
+      );
+      am.stopAllAction();
+
+      iyo.root.position.set(0, RING_MAT_Y + (attAirborne ? 0 : aGround.appliedOffsetY), 0);
+      const dm = new THREE.AnimationMixer(iyo.model);
+      const da = dm.clipAction(dClip);
+      da.play();
+      da.time = sampleT;
+      dm.update(0);
+      const dGround = groundActorToRingMat(iyo.root, iyo.floorProbes, RING_MAT_Y, {
+        mode: defAirborne ? 'airborne' : 'grounded',
+      });
+      iyo.root.updateMatrixWorld(true);
+      iyo.model.getObjectByName('mixamorigHips')!.getWorldPosition(tmp);
+      assert.ok(Number.isFinite(tmp.x) && Number.isFinite(tmp.y) && Number.isFinite(tmp.z));
+      assert.ok(
+        dGround.lowestYAfter >= RING_MAT_Y - 0.015,
+        `${move.id} defender sank below ring mat at t=${sampleT}s: ${(dGround.lowestYAfter - RING_MAT_Y).toFixed(4)}m`
+      );
+      dm.stopAllAction();
+    }
+
+    // Verify dynamic HUD labels exist and transition cleanly
+    const setupRes = evaluateSyncedPairedMove(move, 0.2, 1);
+    const impactRes = evaluateSyncedPairedMove(move, move.impactSec, 1);
+    assert.equal(setupRes.spotLabel, move.spotLabelSetup);
+    assert.equal(impactRes.spotLabel, move.spotLabelImpact);
+  }
+
+  // Verify airborne-aware camera framing pulls back, widens FOV, and elevates lookAt during high throws
+  const state = createInitialState('wwe_raw');
+  const cenaW = state.roster.find((w) => w.id === 'raw_cena')!;
+  const guntherW = state.roster.find((w) => w.id === 'raw_gunther')!;
+  const seg = {
+    id: 'seg_cam_test',
+    type: 'match' as const,
+    title: 'John Cena vs. Gunther',
+    participantIds: [cenaW.id, guntherW.id],
+    matchType: 'singles' as const,
+    customMatchTypeId: null,
+    championshipId: null,
+    storylineId: null,
+    winnerIds: [cenaW.id],
+    finish: 'clean_pin' as const,
+    roadAgentFocus: 'crowd_pleaser' as const,
+    plannedMinutes: 10,
+    isMainEvent: true,
+  };
+  const baseInput = {
+    segment: seg,
+    participants: [cenaW, guntherW],
+    activeBeat: null,
+    currentMinute: 8,
+    plannedTotal: 10,
+    liveHeat: 85,
+    isPlaying: true,
+    audiblePaused: false,
+    segFinished: false,
+    isTitleMatch: false,
+  };
+  const basePlan = computeChoreographyPlan(baseInput);
+  const normalCam = computeCameraRigTarget('hard_cam', basePlan, 5.0);
+  const aaApexFrame = evaluateChoreographyMotion(
+    basePlan,
+    {
+      ...baseInput,
+      forcedFinisher: {
+        moveId: 'attitude_adjustment',
+        attackerId: cenaW.id,
+        elapsedSec: 2.36,
+        triggerKey: 1,
+      },
+    },
+    5.0
+  );
+  const airborneCam = computeCameraRigTarget('hard_cam', aaApexFrame, 5.0);
+  assert.ok(
+    airborneCam.position.z > normalCam.position.z + 0.5,
+    `Airborne hard_cam should pull back for headroom: normal z=${normalCam.position.z.toFixed(2)} airborne z=${airborneCam.position.z.toFixed(2)}`
+  );
+  assert.ok(
+    airborneCam.fov > normalCam.fov + 1.5,
+    `Airborne hard_cam should widen FOV: normal=${normalCam.fov.toFixed(1)} airborne=${airborneCam.fov.toFixed(1)}`
+  );
+  assert.ok(
+    airborneCam.lookAt.y > normalCam.lookAt.y + 0.08,
+    `Airborne hard_cam should lift lookAt.y: normal=${normalCam.lookAt.y.toFixed(2)} airborne=${airborneCam.lookAt.y.toFixed(2)}`
+  );
 });

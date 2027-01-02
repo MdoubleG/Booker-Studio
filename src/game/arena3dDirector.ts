@@ -20,7 +20,12 @@ import {
   evaluateSyncedPairedMove,
   PairedInteractionKind,
 } from './pairedInteractions';
-import { getWrestlingMoveSpec, resolveWrestlerFinisherMove } from './wrestlingMoves';
+import {
+  canWrestlerPerformMove,
+  getWrestlingMoveSpec,
+  resolveWrestlerFinisherMove,
+  selectGeneralPairedMove,
+} from './wrestlingMoves';
 
 export type CameraPresetId =
   | 'auto'
@@ -1363,7 +1368,7 @@ export function evaluateChoreographyMotion(
   const defenderStyle = input.participants[defenderIdx]?.style ?? 'Technician';
 
   const PAIRED_KINDS: Record<number, PairedInteractionKind> = {
-    2: 'german_suplex_paired',
+    2: 'general_paired_move',
     3: 'collar_tie_reversal',
     4: 'ddt_pin_drama',
     5: 'strike_block_counter',
@@ -1374,15 +1379,51 @@ export function evaluateChoreographyMotion(
   };
 
   if (PAIRED_KINDS[seqVariant]) {
-    const attackerFinisherMoveId = resolveWrestlerFinisherMove(input.participants[attackerIdx]?.id)?.id ?? null;
+    const attackerWrestler = input.participants[attackerIdx];
+    const attackerFinisherMoveId = resolveWrestlerFinisherMove(attackerWrestler?.id)?.id ?? null;
+    const isLateMatchSlot = input.currentMinute >= Math.max(3, Math.round(input.plannedTotal * 0.6));
+    let generalMoveId: string | null = null;
+    if (PAIRED_KINDS[seqVariant] === 'general_paired_move') {
+      if (beatText.includes('suplex')) {
+        generalMoveId = 'german_suplex';
+      } else if (beatText.includes('powerbomb')) {
+        generalMoveId = 'powerbomb';
+      } else if (beatText.includes('chokeslam')) {
+        generalMoveId = 'chokeslam';
+      } else if (beatText.includes('spinebuster')) {
+        generalMoveId = 'spinebuster';
+      } else if (beatText.includes('spear')) {
+        generalMoveId = 'spear';
+      } else if (beatText.includes('superkick')) {
+        generalMoveId = 'superkick';
+      } else if (beatText.includes('clothesline') || beatText.includes('lariat')) {
+        generalMoveId = 'running_clothesline';
+      } else if (beatText.includes('ddt')) {
+        generalMoveId = 'ddt';
+      } else if (beatText.includes('tombstone') || beatText.includes('piledriver')) {
+        generalMoveId = 'tombstone_piledriver';
+      } else if (beatText.includes('pedigree')) {
+        generalMoveId = 'pedigree';
+      } else if (beatText.includes('rko') || beatText.includes('cutter')) {
+        generalMoveId = 'rko';
+      } else {
+        const moveSeed = Math.max(0, input.currentMinute * 3 + beatId + styleOffset);
+        const picked = selectGeneralPairedMove(attackerStyle, moveSeed, isLateMatchSlot);
+        generalMoveId = canWrestlerPerformMove(attackerWrestler?.id, picked.id)
+          ? picked.id
+          : 'german_suplex';
+      }
+    }
     const paired = evaluatePairedSequence({
       kind: PAIRED_KINDS[seqVariant],
       loop01: loop,
       beatId,
       attackerStyle,
       defenderStyle,
-      attackerFinisherName: input.participants[attackerIdx]?.finisher,
+      attackerFinisherName: attackerWrestler?.finisher,
       attackerFinisherMoveId,
+      generalMoveId,
+      allowHighImpactGeneral: isLateMatchSlot,
     });
     att.position = { ...paired.attackerPos };
     def.position = { ...paired.defenderPos };
@@ -1715,6 +1756,14 @@ export function computeCameraRigTarget(
     }
   }
 
+  const hasPairedMove = ringActors.some((a) => Boolean(a.preservePairedTransform));
+  const hasPairedAirborne = ringActors.some((a) => Boolean(a.pairedMoveAirborne));
+  if (hasPairedMove) {
+    // Paired skeletal moves share a {0, RING_MAT_Y, 0} root anchor while root motion spans ~2.6-3.1m
+    // horizontally and up to 2.5m vertically during throws/slams/lifts.
+    actorSpan = Math.max(actorSpan, hasPairedAirborne ? 3.1 : 2.55);
+  }
+
   const spanZoom = Math.max(0, (actorSpan - 1.9) * 0.58);
   const isPinOrSub = choreography.actors.some(
     (a) => a.pose === 'pin_cover' || a.pose === 'submission_hold'
@@ -1723,37 +1772,58 @@ export function computeCameraRigTarget(
     Boolean(choreography.motion.finisherActive) ||
     choreography.spotTag === 'victory' ||
     isPinOrSub;
-  const dramaZoomIn = isDramaticClose ? -0.8 : 0;
+  // Never zoom tightly into a paired throw/slam — keep both wrestlers fully inside the frame!
+  const dramaZoomIn = hasPairedMove ? (hasPairedAirborne ? 0.55 : 0.15) : isDramaticClose ? -0.8 : 0;
+  const pairedAirborneLiftY = hasPairedAirborne ? 0.28 : hasPairedMove ? 0.08 : 0;
+  const pairedFovBoost = hasPairedAirborne ? 3.6 : hasPairedMove ? 1.8 : 0;
 
   switch (preset) {
     case 'hard_cam':
       return {
         position: {
           x: focus.x * 0.52 + driftX * 0.45,
-          y: 4.45 + driftY + spanZoom * 0.24,
+          y: 4.45 + driftY + spanZoom * 0.24 + (hasPairedAirborne ? 0.35 : 0),
           z: Math.max(7.2, focus.z + 8.35 + spanZoom + dramaZoomIn),
         },
         lookAt: {
           x: focus.x * 0.88,
-          y: Math.max(RING_MAT_Y + 0.78, focus.y * 0.96),
+          y: Math.max(RING_MAT_Y + 0.78, focus.y * 0.96) + pairedAirborneLiftY,
           z: focus.z * 0.82 - 0.08,
         },
-        fov: Math.max(31, 35.5 + choreography.fovPulse * 0.38 - (isDramaticClose ? 2.5 : 0)),
+        fov: Math.max(
+          31,
+          Math.min(
+            42,
+            35.5 +
+              choreography.fovPulse * 0.38 -
+              (isDramaticClose && !hasPairedMove ? 2.5 : 0) +
+              pairedFovBoost
+          )
+        ),
       };
     case 'ringside':
       // Elevated ringside jib close-up: tracks active wrestlers directly while clearing the top rope (2.43m)
       return {
         position: {
           x: focus.x + 2.15 + Math.sin(timeSec * 0.48) * 0.28 + spanZoom * 0.3,
-          y: (isPinOrSub ? 3.55 : 3.78) + driftY + spanZoom * 0.16,
-          z: Math.max(4.75, focus.z + 5.15 + spanZoom * 0.42 + dramaZoomIn * 0.45),
+          y: (isPinOrSub ? 3.55 : 3.78) + driftY + spanZoom * 0.16 + (hasPairedAirborne ? 0.3 : 0),
+          z: Math.max(4.75, focus.z + 5.15 + spanZoom * 0.42 + dramaZoomIn * 0.65),
         },
         lookAt: {
           x: focus.x,
-          y: Math.max(RING_MAT_Y + (isPinOrSub ? 0.58 : 0.88), focus.y),
+          y: Math.max(RING_MAT_Y + (isPinOrSub ? 0.58 : 0.88), focus.y) + pairedAirborneLiftY,
           z: focus.z,
         },
-        fov: Math.max(31, 36.5 + choreography.fovPulse * 0.42 - (isDramaticClose ? 2.5 : 0)),
+        fov: Math.max(
+          31,
+          Math.min(
+            42,
+            36.5 +
+              choreography.fovPulse * 0.42 -
+              (isDramaticClose && !hasPairedMove ? 2.5 : 0) +
+              pairedFovBoost
+          )
+        ),
       };
     case 'ramp':
       return {

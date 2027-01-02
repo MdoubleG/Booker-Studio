@@ -34,7 +34,9 @@ This file documents the exact source, author, license, cost, and commercial-use 
 - **CMU Graphics Lab Motion Capture Database (BVH conversion by Bruce Hahne / cgspeed):** Free for research and commercial projects worldwide (optional NSF EIA-0196217 acknowledgment). Evaluated and verified available via `una-dinosauria/cmu-mocap`; Quaternius UAL1+2 CC0 provided cleaner game-ready 30 FPS cycles without mocap foot-skate cleanup overhead.
 
 ### D. Booker Original Paired Wrestling Moves Pack (`wrestling/booker_wrestling_moves_pack.glb`)
-- **Contains:** 6 paired dual-rig 30 FPS prototype animation clips (`gts_attacker`, `gts_defender`, `attitude_adjustment_attacker`, `attitude_adjustment_defender`, `german_suplex_attacker`, `german_suplex_defender`) authored procedurally on Booker's 52-bone MPFB2 Mixamo skeleton via headless Blender 4.0.2 dual-rig biomechanical IK compiler.
+- **Contains:** 40 paired dual-rig 30 FPS animation clips (20 complete attacker/defender wrestling moves) authored procedurally on Booker's 52-bone MPFB2 Mixamo skeleton via headless Blender 4.0.2 dual-rig biomechanical IK compiler:
+  - **Signature Finishers (wrestler-owned):** `gts` (CM Punk), `attitude_adjustment` (John Cena).
+  - **General Reusable Moves (18):** `german_suplex`, `collar_elbow_tieup`, `wrist_lock`, `arm_drag`, `hip_toss`, `snapmare`, `back_body_drop`, `running_clothesline`, `superkick`, `spinning_back_elbow`, `spear`, `ddt`, `spinebuster`, `chokeslam`, `powerbomb`, `rko`, `pedigree`, `tombstone_piledriver`.
 - **Author / Source:** Booker-Studio (100% original authored keyframes, zero external mocap or game rips).
 - **License:** **Original / Project-Owned**
 - **Cost:** $0 (Free)

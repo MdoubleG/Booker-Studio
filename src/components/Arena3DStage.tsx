@@ -9,6 +9,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { VignetteShader } from 'three/addons/shaders/VignetteShader.js';
 import {
+  ActiveCameraAngle,
   CameraPresetId,
   ChoreographyFrame,
   ChoreographyInput,
@@ -21,7 +22,10 @@ import { detectSoftwareWebGL } from '../game/webglUtils';
 import { detectAdaptiveRenderProfile } from '../game/mobilePerformance';
 import { coordinateMatchActors } from '../game/matchInteraction';
 import { getWrestlerModelSpec } from '../game/wrestlerModelRegistry';
-import { resolveWrestlerFinisherMove } from '../game/wrestlingMoves';
+import {
+  getWrestlingMoveSpecByAttackerClipId,
+  resolveWrestlerFinisherMove,
+} from '../game/wrestlingMoves';
 import { classifyWrestlerArchetype, WRESTLER_ARCHETYPES } from '../game/wrestlerArchetypes';
 import { getWrestlerPortrait } from '../game/catalog';
 import {
@@ -131,6 +135,7 @@ export function Arena3DStage({
   const [flashVisible, setFlashVisible] = useState(false);
   const [activePairedAttr, setActivePairedAttr] = useState<string>('');
   const [liveSpotLabel, setLiveSpotLabel] = useState<string | null>(null);
+  const [liveAutoCamera, setLiveAutoCamera] = useState<ActiveCameraAngle | null>(null);
   const finisherTimerRef = useRef<number>(0);
   const pinTimerRef = useRef<number>(0);
   const flashTimerRef = useRef<number>(0);
@@ -361,6 +366,7 @@ export function Arena3DStage({
     let lastSegmentId = initialSim.choreographyInput.segment.id;
     let lastSegFinished = initialSim.choreographyInput.segFinished;
     let lastLiveSpotLabelSent = '';
+    let lastLiveAutoCameraSent: ActiveCameraAngle | null = null;
     let lastPairedAttrSent = '';
     let slowMoTimer = 1;
 
@@ -603,24 +609,30 @@ export function Arena3DStage({
         elapsed
       );
 
-      // Auto-latch German Suplex once entered so the full 3.60s flip & bridge plays without minute-tick truncation
+      // Auto-latch any general paired wrestling move once entered so its full sequence plays without minute-tick truncation
       const autoKey = `${sim.choreographyInput.segment.id}|${sim.choreographyInput.currentMinute}|${sim.choreographyInput.activeBeat?.tag ?? ''}`;
-      if (
+      const matchedAutoActor =
         !activeForcedFinisher &&
         !activeAutoPairedMove &&
         autoKey !== lastAutoPairedKey &&
         sim.isPlaying &&
         !sim.choreographyInput.audiblePaused &&
-        !sim.choreographyInput.segFinished &&
-        dynamicFrame.actors.some((a) => a.pairedMoveClipId === 'german_suplex_attacker')
-      ) {
+        !sim.choreographyInput.segFinished
+          ? dynamicFrame.actors.find((a) => {
+              const spec = getWrestlingMoveSpecByAttackerClipId(a.pairedMoveClipId);
+              return Boolean(spec && spec.ownership === 'general');
+            })
+          : undefined;
+      if (matchedAutoActor) {
+        const matchedSpec = getWrestlingMoveSpecByAttackerClipId(
+          matchedAutoActor.pairedMoveClipId
+        )!;
         lastAutoPairedKey = autoKey;
-        const gsAtt = dynamicFrame.actors.find((a) => a.pairedMoveClipId === 'german_suplex_attacker')!;
         activeAutoPairedMove = {
-          moveId: 'german_suplex',
-          attackerId: gsAtt.wrestlerId,
+          moveId: matchedSpec.id,
+          attackerId: matchedAutoActor.wrestlerId,
           elapsedSec: 0,
-          durationSec: 3.6,
+          durationSec: matchedSpec.durationSec,
           triggerKey: Math.floor(elapsed * 10) + 100,
         };
         if (!lastAutoPairedHoldSent) {
@@ -652,6 +664,10 @@ export function Arena3DStage({
       if (nextLiveSpotLabel !== lastLiveSpotLabelSent) {
         lastLiveSpotLabelSent = nextLiveSpotLabel;
         setLiveSpotLabel(nextLiveSpotLabel || null);
+      }
+      if (dynamicFrame.autoCamera !== lastLiveAutoCameraSent) {
+        lastLiveAutoCameraSent = dynamicFrame.autoCamera;
+        setLiveAutoCamera(dynamicFrame.autoCamera);
       }
       slowMoTimer = THREE.MathUtils.damp(
         slowMoTimer,
@@ -931,9 +947,10 @@ export function Arena3DStage({
 
   const lowerActor = participants[choreography.lowerThirdActorIndex] ?? participants[0] ?? null;
   const lowerPortrait = lowerActor ? getWrestlerPortrait(lowerActor) : null;
+  const effectiveAutoCamera = liveAutoCamera ?? choreography.autoCamera;
   const activeCameraLabel =
     cameraPreset === 'auto'
-      ? `AUTO · ${choreography.autoCamera.replace('_', ' ').toUpperCase()}`
+      ? `AUTO · ${effectiveAutoCamera.replace('_', ' ').toUpperCase()}`
       : cameraPreset.replace('_', ' ').toUpperCase();
 
   if (webglError) {
@@ -966,7 +983,7 @@ export function Arena3DStage({
     <div
       data-testid="arena-3d-stage"
       data-camera-mode={cameraPreset}
-      data-auto-angle={choreography.autoCamera}
+      data-auto-angle={effectiveAutoCamera}
       data-spot-pose={choreography.actors[0]?.pose ?? 'idle'}
       data-hud-collapsed={hudCollapsed ? 'true' : 'false'}
       data-pyro-active={choreography.props.pyroActive || manualPyroKey > 0 ? 'true' : 'false'}
@@ -1091,15 +1108,18 @@ export function Arena3DStage({
       )}
 
       {/* Top-Right Camera & Spot Readout + Cinema Clean Toggle */}
-      <div className="pointer-events-none absolute top-2 right-2 sm:top-3 sm:right-3 flex items-center gap-1.5 max-w-[52%]">
+      <div className="pointer-events-none absolute top-2 right-2 sm:top-3 sm:right-3 flex items-start gap-1.5 max-w-[56%] sm:max-w-[68%]">
         {!cinemaClean && (
           <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded bg-brand-canvas/90 border border-brand-line text-[11px] min-w-0">
-            <span className="hidden xl:inline font-mono-num text-brand-muted shrink-0">
+            <span
+              data-testid="arena-camera-badge"
+              className="hidden xl:inline font-mono-num text-brand-muted shrink-0"
+            >
               {activeCameraLabel}
             </span>
             <span
               data-testid="arena-spot-label"
-              className="text-brand-accent-text font-semibold xl:border-l xl:border-brand-line xl:pl-2 whitespace-nowrap truncate max-w-[260px]"
+              className="text-brand-accent-text font-semibold xl:border-l xl:border-brand-line xl:pl-2 leading-tight max-w-[360px] lg:max-w-[460px] break-words"
             >
               {liveSpotLabel ?? choreography.spotLabel}
             </span>
